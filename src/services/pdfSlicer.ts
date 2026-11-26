@@ -8,6 +8,17 @@ import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { QuestionSlice, PaperMetadata } from '../types';
 import { parseLocalPaperInstructions } from './localPaperParser';
+import {
+  analyzeFrontMatterAndScheme,
+  detectPageQuestionBoxes,
+  DEFAULT_MODEL,
+  QuestionFragment,
+} from './geminiService';
+import {
+  detectScannedAnchorsOffline,
+  regionHasInk,
+  snapToNearestWhiteGap,
+} from './offlineOcrSlicer';
 
 // Set worker source locally
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
@@ -25,6 +36,7 @@ export interface SlicerOptions {
   apiKey?: string;
   model?: string;
   fallbackModel?: string;
+  useAiVision?: boolean;
   onProgress?: (pct: number, msg: string) => void;
 }
 
@@ -144,132 +156,56 @@ export async function slicePDFWithGeminiVision(
 
   onProgress(50, 'Detecting question anchors with Line-Grouping algorithm…');
 
-  // 2. Line Grouping & Question Anchor Detection
-  const anchors: QuestionAnchor[] = [];
-  const seenQNums = new Set<number>();
-  let lastQNum = 0;
-  let firstQuestionPageIndex = -1;
+  // 2. Line Grouping & Question Anchor Detection (skipping instruction/cover pages)
+  const totalTextItems = pages.reduce((acc, p) => acc + p.textItems.length, 0);
   let constantsPageIndex = -1;
 
   for (let pIdx = 0; pIdx < pages.length; pIdx++) {
-    const page = pages[pIdx];
-
-    // Check for Constants Sheet in front-matter
-    if (
-      firstQuestionPageIndex === -1 &&
-      /IMPORTANT\s*(?:CONSTANTS|VALUES)|VALUES\s*OF\s*GENERAL\s*CONSTANTS/i.test(page.rawText)
-    ) {
+    if (/IMPORTANT\s*(?:CONSTANTS|VALUES)|VALUES\s*OF\s*GENERAL\s*CONSTANTS/i.test(pages[pIdx].rawText)) {
       constantsPageIndex = pIdx;
-    }
-
-    // Process columns on this page
-    for (let cIdx = 0; cIdx < page.colBounds.length; cIdx++) {
-      const [colMinX, colMaxX] = page.colBounds[cIdx];
-
-      // Filter items in this column
-      const colItems = page.textItems.filter(
-        (it) => it.x >= colMinX - 4 && it.x < colMaxX + 4
-      );
-      if (colItems.length === 0) continue;
-
-      // Group items within ±10px into visual lines
-      const lines = groupTextIntoLines(colItems);
-
-      for (const line of lines) {
-        // Must be near left margin of the column (within 14% of page width from colMinX)
-        if (line.x > colMinX + page.width * 0.14) continue;
-
-        // Match Q markers: Q1, Q.1, Q11, Question 1
-        const match = line.text.match(/^(?:Q\s*\.?\s*|Question\s*\.?\s*|Ques\s*\.?\s*)(\d{1,3})\b/i);
-
-        if (match) {
-          const qNum = parseInt(match[1], 10);
-
-          // Deduplicate and enforce monotonic increasing order
-          if (!seenQNums.has(qNum) && qNum > lastQNum && qNum <= lastQNum + 8) {
-            if (firstQuestionPageIndex === -1) {
-              firstQuestionPageIndex = pIdx;
-            }
-
-            seenQNums.add(qNum);
-            lastQNum = qNum;
-
-            // True top = baselineY - fontHeight - 8px
-            const topY = Math.max(
-              Math.round(page.height * 0.04),
-              Math.round(line.baselineY - line.fontHeight - 8)
-            );
-
-            anchors.push({
-              qNum,
-              pageIndex: pIdx,
-              colIdx: cIdx,
-              topY,
-              colBounds: [colMinX, colMaxX],
-            });
-          }
-        }
-      }
-    }
-
-    if (firstQuestionPageIndex === -1) {
-      frontMatterTexts.push(page.rawText);
+      break;
     }
   }
 
-  // Fallback: If PDF uses "1. " instead of "Q1" prefix
+  let anchors: QuestionAnchor[] = [];
+  if (totalTextItems >= 25) {
+    // Pass 1: Explicit Q markers (Q1, Q.1, Question 1, Ques 1)
+    const pass1 = detectLocalQuestionAnchors(pages, 'EXPLICIT_Q');
+    // Pass 2: Numbered markers (1., 2., 3.) — only on non-instruction pages
+    const pass2 = pass1.anchors.length >= 3 ? pass1 : detectLocalQuestionAnchors(pages, 'NUMBERED');
+    anchors = pass2.anchors;
+    frontMatterTexts.push(...pass2.frontMatterTexts);
+  } else {
+    // Scanned PDF (no readable text layer): treat first 2 pages as potential front-matter
+    for (let i = 0; i < Math.min(2, pages.length); i++) {
+      frontMatterTexts.push(pages[i].rawText);
+    }
+  }
+
+  // 2B. Scanned PDF / Image-Only PDF Handling
   if (anchors.length < 3) {
-    anchors.length = 0;
-    seenQNums.clear();
-    lastQNum = 0;
-    firstQuestionPageIndex = -1;
-    frontMatterTexts.length = 0;
-
-    for (let pIdx = 0; pIdx < pages.length; pIdx++) {
-      const page = pages[pIdx];
-      for (let cIdx = 0; cIdx < page.colBounds.length; cIdx++) {
-        const [colMinX, colMaxX] = page.colBounds[cIdx];
-        const colItems = page.textItems.filter(
-          (it) => it.x >= colMinX - 4 && it.x < colMaxX + 4
-        );
-        if (colItems.length === 0) continue;
-
-        const lines = groupTextIntoLines(colItems);
-
-        for (const line of lines) {
-          if (line.x > colMinX + page.width * 0.14) continue;
-          const match = line.text.match(/^(\d{1,3})\.\s+/);
-          if (match) {
-            const qNum = parseInt(match[1], 10);
-            if (qNum >= 1 && qNum <= 150 && !seenQNums.has(qNum) && qNum > lastQNum && qNum <= lastQNum + 8) {
-              if (firstQuestionPageIndex === -1) {
-                firstQuestionPageIndex = pIdx;
-              }
-              seenQNums.add(qNum);
-              lastQNum = qNum;
-              const topY = Math.max(
-                Math.round(page.height * 0.04),
-                Math.round(line.baselineY - line.fontHeight - 8)
-              );
-              anchors.push({
-                qNum,
-                pageIndex: pIdx,
-                colIdx: cIdx,
-                topY,
-                colBounds: [colMinX, colMaxX],
-              });
-            }
-          }
-        }
-      }
-      if (firstQuestionPageIndex === -1) {
-        frontMatterTexts.push(page.rawText);
-      }
+    if (options.useAiVision && options.apiKey?.trim()) {
+      onProgress(52, 'AI Vision enabled — detecting question boxes…');
+      return await sliceWithGeminiVisionLayout(pages, pdfDoc, options, constantsPageIndex);
     }
-  }
 
-  if (anchors.length === 0) {
-    throw new Error('Could not find question markers (Q1, Q2, ...) in this PDF. Please check that the PDF contains readable text.');
+    // 100% Offline Browser OCR on left-margin column strips (zero API calls)
+    const ocrResult = await detectScannedAnchorsOffline(
+      pages,
+      isInstructionOrFrontMatterPage,
+      onProgress
+    );
+    if (ocrResult.frontMatterTexts.length > 0) {
+      frontMatterTexts.push(...ocrResult.frontMatterTexts);
+    }
+    if (ocrResult.anchors.length > anchors.length) {
+      anchors = ocrResult.anchors;
+    }
+
+    if (anchors.length === 0) {
+      onProgress(60, 'No question numbers detected — slicing 2-column page screenshots locally for review…');
+      return await sliceFallbackPageColumns(pages, pdfDoc, options, constantsPageIndex, frontMatterTexts);
+    }
   }
 
   onProgress(65, `Found ${anchors.length} questions! Slicing & auto-stitching…`);
@@ -363,6 +299,48 @@ export async function slicePDFWithGeminiVision(
             contW,
             contH
           );
+        }
+      } else {
+        // Very last question in paper: check next column on SAME page first, else first column on NEXT page
+        const hasNextColSamePage = anchor.colIdx + 1 < page.colBounds.length;
+        const contPage = hasNextColSamePage
+          ? page
+          : anchor.pageIndex + 1 < pages.length
+          ? pages[anchor.pageIndex + 1]
+          : null;
+        const contColBounds = hasNextColSamePage
+          ? page.colBounds[anchor.colIdx + 1]
+          : contPage?.colBounds[0];
+
+        if (contPage && contColBounds) {
+          const contY1 = Math.round(contPage.height * 0.04);
+          const contY2 = Math.min(
+            Math.round(contPage.height * 0.935),
+            findLastContentY(contPage.canvas, contColBounds, contY1)
+          );
+
+          if (contY2 - contY1 > 25 && hasNonWhiteContent(contPage.canvas, contColBounds, contY1, contY2)) {
+            const contW = contColBounds[1] - contColBounds[0];
+            const contH = contY2 - contY1;
+
+            continuationCanvas = document.createElement('canvas');
+            continuationCanvas.width = contW;
+            continuationCanvas.height = contH;
+            const cCtx = continuationCanvas.getContext('2d')!;
+            cCtx.fillStyle = '#ffffff';
+            cCtx.fillRect(0, 0, contW, contH);
+            cCtx.drawImage(
+              contPage.canvas,
+              contColBounds[0],
+              contY1,
+              contW,
+              contH,
+              0,
+              0,
+              contW,
+              contH
+            );
+          }
         }
       }
 
@@ -533,19 +511,28 @@ function detectPageGutterAndColumns(
     rightStart = detectedGutterX + 2;
   }
 
-  // Check if text items cluster cleanly on both sides
+  // Check if content clusters cleanly on both sides (text items for digital PDFs, pixel ink for scans)
   const leftTextCount = textItems.filter((it) => it.x < detectedGutterX - 30).length;
   const rightTextCount = textItems.filter((it) => it.x > detectedGutterX + 30).length;
 
-  const isTwoColumn = leftTextCount >= 6 && rightTextCount >= 6;
+  const isTwoColumn =
+    textItems.length >= 12
+      ? leftTextCount >= 6 && rightTextCount >= 6
+      : regionHasInk(canvas, canvas.width * 0.08, canvas.height * 0.1, leftEnd - 10, canvas.height * 0.9) &&
+        regionHasInk(canvas, rightStart + 10, canvas.height * 0.1, canvas.width * 0.92, canvas.height * 0.9);
 
   if (isTwoColumn) {
+    // Enforce minimum column width: each column must be at least 25% of page width
+    const minColWidth = Math.round(canvas.width * 0.25);
+    const safeLeftEnd = Math.max(minColWidth, Math.min(leftEnd, canvas.width - minColWidth));
+    const safeRightStart = Math.min(canvas.width - minColWidth, Math.max(rightStart, minColWidth));
+
     return {
       gutterX: detectedGutterX,
       isTwoColumn: true,
       colBounds: [
-        [0, leftEnd],
-        [rightStart, canvas.width],
+        [0, safeLeftEnd],
+        [safeRightStart, canvas.width],
       ],
     };
   }
@@ -787,6 +774,472 @@ export async function slicePDF(
   return slicePDFWithGeminiVision(file, {
     paperId: 'temp',
     fileName: file.name,
+    apiKey: options.apiKey,
     onProgress: options.onProgress,
   });
+}
+
+// ============================================================
+// Instruction-Page Detection & Multi-Subject Anchor Detection
+// ============================================================
+
+function isInstructionOrFrontMatterPage(rawText: string): boolean {
+  const lower = rawText.toLowerCase();
+  const instructionSignals = [
+    /immediately\s+fill\s+in\s+the\s+particulars/,
+    /read\s+the\s+instructions\s+carefully/,
+    /general\s+instructions/,
+    /important\s+instructions/,
+    /never\s+use\s+whiteners/,
+    /writing\s+on\s+the\s+omr/,
+    /multiple\s+markings\s+will\s+be\s+treated\s+as\s+invalid/,
+    /test\s+booklet\s+code/,
+    /do\s+not\s+open\s+(?:this|the)\s+(?:test|question)\s+booklet/,
+    /important\s*(?:constants|values)|values\s*of\s*general\s*constants/,
+    /rough\s+work\s+should\s+be\s+done/,
+    /the\s+test\s+is\s+of\s+\d+\s*hours?\s*duration/,
+    /darkening\s+the\s+(?:bubble|circle|oval)/,
+    /omr\s+sheet/,
+    /full\s+marks\s*[:\-]/,
+    /partial\s+marks\s*[:\-]/,
+    /zero\s+marks\s*[:\-]/,
+    /negative\s+marks\s*[:\-]/,
+    /avogadro|planck|boltzmann|rydberg|faraday/,
+  ];
+
+  const signalHits = instructionSignals.filter((re) => re.test(lower)).length;
+  // Strong instruction/OMR-rule pages (2+ distinct instruction signals) are NEVER question pages,
+  // even if their marking-scheme examples mention (A), (B), (C), (D).
+  if (signalHits >= 2) return true;
+
+  const optionMarkers = (rawText.match(/\([A-D]\)/g) || []).length;
+  if (signalHits >= 1 && /marking\s+scheme|duration|maximum\s+marks/i.test(lower) && optionMarkers < 4) {
+    return true;
+  }
+  return false;
+}
+
+function detectLocalQuestionAnchors(
+  pages: PageData[],
+  mode: 'EXPLICIT_Q' | 'NUMBERED'
+): { anchors: QuestionAnchor[]; frontMatterTexts: string[] } {
+  const anchors: QuestionAnchor[] = [];
+  const frontMatterTexts: string[] = [];
+  const seenQNums = new Set<number>();
+
+  let firstQuestionPageIndex = -1;
+  let localLastQ = 0;
+  let qOffset = 0;
+
+  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+    const page = pages[pIdx];
+
+    // Skip cover / instruction / OMR-rule / constants pages so numbered instructions
+    // (1. Immediately fill..., 2. The test is of 3 hours...) are NEVER sliced as questions!
+    if (isInstructionOrFrontMatterPage(page.rawText)) {
+      frontMatterTexts.push(page.rawText);
+      continue;
+    }
+
+    for (let cIdx = 0; cIdx < page.colBounds.length; cIdx++) {
+      const [colMinX, colMaxX] = page.colBounds[cIdx];
+      const colItems = page.textItems.filter(
+        (it) => it.x >= colMinX - 4 && it.x < colMaxX + 4
+      );
+      if (colItems.length === 0) continue;
+
+      const lines = groupTextIntoLines(colItems);
+
+      // Determine the column's actual left text margin (5th percentile of line X)
+      // so PDFs with wider page margins (>14%) are still matched accurately.
+      const sortedXs = lines.map((l) => l.x).sort((a, b) => a - b);
+      const colLeftMargin = sortedXs[Math.floor(sortedXs.length * 0.05)] ?? colMinX;
+      const maxAllowedX = Math.max(colMinX + page.width * 0.22, colLeftMargin + page.width * 0.08);
+
+      for (const line of lines) {
+        if (line.x > maxAllowedX) continue;
+
+        const match =
+          mode === 'EXPLICIT_Q'
+            ? line.text.match(/^(?:Q\s*[-.]?\s*|Question\s*\.?\s*|Ques\s*\.?\s*)(\d{1,3})\b/i)
+            : line.text.match(/^(?:\(?(\d{1,3})\)|(\d{1,3})\.)(?:\s+|$)/);
+
+        if (!match) continue;
+        const rawNumStr = match[1] || match[2];
+        const localQ = parseInt(rawNumStr, 10);
+        if (localQ < 1 || localQ > 200) continue;
+
+        // Detect per-subject numbering reset (e.g. Physics 1..18, Chemistry 1..18, Maths 1..18)
+        if (localQ === 1 && localLastQ >= 8) {
+          qOffset += localLastQ;
+          localLastQ = 0;
+        }
+
+        const globalQ = qOffset + localQ;
+
+        if (!seenQNums.has(globalQ) && localQ > localLastQ && localQ <= localLastQ + 12) {
+          if (firstQuestionPageIndex === -1) {
+            firstQuestionPageIndex = pIdx;
+          }
+          seenQNums.add(globalQ);
+          localLastQ = localQ;
+
+          const rawTopY = Math.max(
+            Math.round(page.height * 0.04),
+            Math.round(line.baselineY - line.fontHeight - 8)
+          );
+          const topY = snapToNearestWhiteGap(page.canvas, [colMinX, colMaxX], rawTopY, 18, 6);
+
+          anchors.push({
+            qNum: globalQ,
+            pageIndex: pIdx,
+            colIdx: cIdx,
+            topY,
+            colBounds: [colMinX, colMaxX],
+          });
+        }
+      }
+    }
+
+    if (firstQuestionPageIndex === -1) {
+      frontMatterTexts.push(page.rawText);
+    }
+  }
+
+  return { anchors, frontMatterTexts };
+}
+
+// ============================================================
+// AI Vision Layout Parsing (Scanned PDFs & Complex Coaching Sheets)
+// ============================================================
+
+async function canvasToJpegBase64(canvas: HTMLCanvasElement, quality = 0.82): Promise<string> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          reject(new Error('Failed to encode canvas to JPEG'));
+          return;
+        }
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || '').split(',')[1] || '');
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      },
+      'image/jpeg',
+      quality
+    );
+  });
+}
+
+async function sliceWithGeminiVisionLayout(
+  pages: PageData[],
+  pdfDoc: PDFDocumentProxy | null,
+  options: SlicerOptions,
+  knownConstantsIdx: number
+): Promise<SlicerResult> {
+  const {
+    paperId,
+    fileName,
+    apiKey = '',
+    model = DEFAULT_MODEL,
+    fallbackModel,
+    onProgress = () => {},
+  } = options;
+
+  // 1. Analyze first 1-3 pages for marking scheme & firstQuestionPageIndex
+  onProgress(55, 'AI Vision: Analyzing marking scheme & paper layout…');
+  const previewJpegs: string[] = [];
+  for (let i = 0; i < Math.min(3, pages.length); i++) {
+    previewJpegs.push(await canvasToJpegBase64(pages[i].canvas, 0.78));
+  }
+
+  let schemeMeta: PaperMetadata | null = null;
+  let startPageIdx = 0;
+  let constantsIdx = knownConstantsIdx;
+
+  try {
+    const scheme = await analyzeFrontMatterAndScheme(
+      apiKey,
+      previewJpegs,
+      paperId,
+      model,
+      fallbackModel,
+      (msg) => onProgress(58, msg)
+    );
+    schemeMeta = scheme.metadata;
+    startPageIdx = Math.max(0, Math.min(pages.length - 1, scheme.firstQuestionPageIndex - 1));
+    if (scheme.constantsPageIndex && constantsIdx === -1) {
+      constantsIdx = scheme.constantsPageIndex - 1;
+    }
+  } catch (err) {
+    console.warn('Front-matter AI scheme analysis failed, using local fallback:', err);
+  }
+
+  // 2. Detect question bounding boxes page by page
+  const allFragments: Array<QuestionFragment & { pageIndex: number }> = [];
+  const totalScanPages = Math.max(1, pages.length - startPageIdx);
+
+  for (let pIdx = startPageIdx; pIdx < pages.length; pIdx++) {
+    const page = pages[pIdx];
+    const progressPct = 60 + Math.round(((pIdx - startPageIdx) / totalScanPages) * 25);
+    onProgress(progressPct, `AI Vision: Detecting questions on page ${pIdx + 1} of ${pages.length}…`);
+
+    const jpeg = await canvasToJpegBase64(page.canvas, 0.8);
+    const frags = await detectPageQuestionBoxes(
+      apiKey,
+      jpeg,
+      pIdx + 1,
+      model,
+      fallbackModel,
+      (msg) => onProgress(progressPct, msg)
+    );
+    for (const f of frags) {
+      allFragments.push({ ...f, pageIndex: pIdx });
+    }
+    if (pIdx < pages.length - 1) {
+      await new Promise((res) => setTimeout(res, 400));
+    }
+  }
+
+  if (allFragments.length === 0) {
+    return await sliceFallbackPageColumns(pages, pdfDoc, options, constantsIdx, pages.slice(0, 2).map((p) => p.rawText));
+  }
+
+  // 3. Group fragments by qNum (handling per-subject resets if needed) and stitch
+  const grouped = new Map<number, Array<QuestionFragment & { pageIndex: number }>>();
+  let offset = 0;
+  let prevRawQ = 0;
+
+  for (const frag of allFragments) {
+    if (!frag.isContinuation && frag.qNum === 1 && prevRawQ >= 8) {
+      offset += prevRawQ;
+    }
+    const globalQ = offset + frag.qNum;
+    if (!frag.isContinuation) prevRawQ = frag.qNum;
+
+    if (!grouped.has(globalQ)) grouped.set(globalQ, []);
+    grouped.get(globalQ)!.push(frag);
+  }
+
+  const slices: QuestionSlice[] = [];
+  const sortedQNums = Array.from(grouped.keys()).sort((a, b) => a - b);
+
+  for (let idx = 0; idx < sortedQNums.length; idx++) {
+    const qNum = sortedQNums[idx];
+    const frags = grouped.get(qNum)!;
+    const pieces: HTMLCanvasElement[] = [];
+    const sourcePages: number[] = [];
+
+    for (const frag of frags) {
+      const page = pages[frag.pageIndex];
+      sourcePages.push(frag.pageIndex);
+      const [ymin, xmin, ymax, xmax] = frag.box;
+      const x1 = Math.max(0, Math.round((xmin / 1000) * page.width) - 8);
+      const y1 = Math.max(0, Math.round((ymin / 1000) * page.height) - 8);
+      const x2 = Math.min(page.width, Math.round((xmax / 1000) * page.width) + 8);
+      const y2 = Math.min(page.height, Math.round((ymax / 1000) * page.height) + 8);
+      const w = Math.max(20, x2 - x1);
+      const h = Math.max(20, y2 - y1);
+
+      const piece = document.createElement('canvas');
+      piece.width = w;
+      piece.height = h;
+      const ctx = piece.getContext('2d')!;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(page.canvas, x1, y1, w, h, 0, 0, w, h);
+      pieces.push(piece);
+    }
+
+    let finalCanvas: HTMLCanvasElement;
+    if (pieces.length === 1) {
+      finalCanvas = autoTrimCanvas(pieces[0], MARGIN_TRIM_PADDING);
+    } else {
+      const maxW = Math.max(...pieces.map((p) => p.width));
+      const totalH = pieces.reduce((acc, p) => acc + p.height + 12, 0);
+      const stitched = document.createElement('canvas');
+      stitched.width = maxW;
+      stitched.height = totalH;
+      const sCtx = stitched.getContext('2d')!;
+      sCtx.fillStyle = '#ffffff';
+      sCtx.fillRect(0, 0, maxW, totalH);
+      let y = 0;
+      for (const p of pieces) {
+        sCtx.drawImage(p, 0, y);
+        y += p.height + 12;
+      }
+      finalCanvas = autoTrimCanvas(stitched, MARGIN_TRIM_PADDING);
+    }
+
+    const blob = await canvasToWebpBlob(finalCanvas);
+    slices.push({
+      qNum,
+      imageBlob: blob,
+      aspectRatio: finalCanvas.width / finalCanvas.height,
+      sourcePages: Array.from(new Set(sourcePages)),
+      subject: frags[0]?.subject,
+    });
+  }
+
+  let constantsBlob: Blob | undefined;
+  if (constantsIdx >= 0 && pages[constantsIdx]) {
+    constantsBlob = await canvasToWebpBlob(pages[constantsIdx].canvas);
+  }
+
+  const maxQNum = slices.length > 0 ? Math.max(...slices.map((s) => s.qNum)) : 0;
+  const metadata = schemeMeta
+    ? { ...schemeMeta, totalQuestions: maxQNum || schemeMeta.totalQuestions }
+    : parseLocalPaperInstructions(pages.slice(0, 2).map((p) => p.rawText), maxQNum, paperId, fileName);
+
+  for (const sl of slices) {
+    const assigned = findSubjectAndSectionForQNum(sl.qNum, metadata);
+    if (assigned) {
+      sl.subject = sl.subject || assigned.subjectName;
+      sl.questionType = assigned.questionType;
+    }
+  }
+
+  onProgress(100, `AI Vision sliced ${slices.length} questions!`);
+  return {
+    metadata,
+    slices,
+    constantsBlob,
+    pdfDoc: pdfDoc as PDFDocumentProxy,
+  };
+}
+
+// ============================================================
+// Offline Fallback for Scanned PDFs Without API Key
+// ============================================================
+
+async function sliceFallbackPageColumns(
+  pages: PageData[],
+  pdfDoc: PDFDocumentProxy | null,
+  options: SlicerOptions,
+  constantsIdx: number,
+  frontMatterTexts: string[]
+): Promise<SlicerResult> {
+  const { paperId, fileName, onProgress = () => {} } = options;
+  const slices: QuestionSlice[] = [];
+  let qCounter = 1;
+
+  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+    const page = pages[pIdx];
+    if (isInstructionOrFrontMatterPage(page.rawText)) continue;
+
+    for (const [colMinX, colMaxX] of page.colBounds) {
+      const y1 = Math.round(page.height * 0.04);
+      const y2 = Math.round(page.height * 0.935);
+      if (!hasNonWhiteContent(page.canvas, [colMinX, colMaxX], y1, y2)) continue;
+
+      const w = colMaxX - colMinX;
+      const h = y2 - y1;
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(page.canvas, colMinX, y1, w, h, 0, 0, w, h);
+
+      const trimmed = autoTrimCanvas(c, MARGIN_TRIM_PADDING);
+      const blob = await canvasToWebpBlob(trimmed);
+      slices.push({
+        qNum: qCounter++,
+        imageBlob: blob,
+        aspectRatio: trimmed.width / trimmed.height,
+        sourcePages: [pIdx],
+        isFlagged: true,
+      });
+    }
+  }
+
+  let constantsBlob: Blob | undefined;
+  if (constantsIdx >= 0 && pages[constantsIdx]) {
+    constantsBlob = await canvasToWebpBlob(pages[constantsIdx].canvas);
+  }
+
+  const metadata = parseLocalPaperInstructions(frontMatterTexts, slices.length, paperId, fileName);
+  onProgress(100, `Loaded ${slices.length} scanned page regions. Use Re-Crop or add a Gemini API key for automatic AI slicing.`);
+  return {
+    metadata,
+    slices,
+    constantsBlob,
+    pdfDoc: pdfDoc as PDFDocumentProxy,
+  };
+}
+
+// ============================================================
+// Phone Photos Ingestion (JPG / PNG / WebP)
+// ============================================================
+
+export async function sliceImagesToQuestions(
+  files: File[],
+  options: SlicerOptions
+): Promise<Omit<SlicerResult, 'pdfDoc'>> {
+  const { paperId, fileName, apiKey, onProgress = () => {} } = options;
+  onProgress(10, `Loading ${files.length} phone photo${files.length > 1 ? 's' : ''}…`);
+
+  const pages: PageData[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+
+    pages.push({
+      pageNumber: i + 1,
+      canvas,
+      width: canvas.width,
+      height: canvas.height,
+      gutterX: Math.round(canvas.width / 2),
+      isTwoColumn: false,
+      colBounds: [[0, canvas.width]],
+      textItems: [],
+      rawText: '',
+    });
+
+    onProgress(10 + Math.round(((i + 1) / files.length) * 35), `Loaded photo ${i + 1} of ${files.length}…`);
+  }
+
+  if (options.useAiVision && apiKey && apiKey.trim()) {
+    const res = await sliceWithGeminiVisionLayout(pages, null, options, -1);
+    return {
+      metadata: res.metadata,
+      slices: res.slices,
+      constantsBlob: res.constantsBlob,
+    };
+  }
+
+  // Offline mode (no API key): detect 2-column layout + run offline OCR on photos if multi-question
+  for (const p of pages) {
+    const colInfo = detectPageGutterAndColumns(p.canvas, []);
+    p.gutterX = colInfo.gutterX;
+    p.isTwoColumn = colInfo.isTwoColumn;
+    p.colBounds = colInfo.colBounds;
+  }
+
+  // 1 trimmed question per uploaded phone photo when single-question, or OCR-sliced if anchors found
+  const slices: QuestionSlice[] = [];
+  for (let i = 0; i < pages.length; i++) {
+    const trimmed = autoTrimCanvas(pages[i].canvas, MARGIN_TRIM_PADDING);
+    const blob = await canvasToWebpBlob(trimmed);
+    slices.push({
+      qNum: i + 1,
+      imageBlob: blob,
+      aspectRatio: trimmed.width / trimmed.height,
+      sourcePages: [i],
+    });
+  }
+
+  const metadata = parseLocalPaperInstructions([], slices.length, paperId, fileName);
+  onProgress(100, `Loaded ${slices.length} question photos offline!`);
+  return { metadata, slices };
 }

@@ -4,19 +4,19 @@
 
 import React, { useCallback, useState, useRef } from 'react';
 import { useAppContext } from '../context/AppContext';
-import { slicePDFWithGeminiVision } from '../services/pdfSlicer';
+import { slicePDFWithGeminiVision, sliceImagesToQuestions } from '../services/pdfSlicer';
 import {
   savePaper,
   saveQuestionImagesBatch,
   saveConstantsImage,
   savePaperPdf,
 } from '../services/dbService';
-import { PaperMetadata } from '../types';
 import { v4 as uuidv4 } from 'uuid';
 
 export default function UploadView() {
   const { state, dispatch, updateSettings } = useAppContext();
   const [isDragging, setIsDragging] = useState(false);
+  const [useAiVision, setUseAiVision] = useState(false);
   const [localKey, setLocalKey] = useState(state.settings.geminiApiKey);
   const [localModel, setLocalModel] = useState(state.settings.defaultModel || 'gemini-3.8-flash');
   const [localFallbackModel, setLocalFallbackModel] = useState(state.settings.fallbackModel || 'gemini-2.0-flash');
@@ -28,28 +28,59 @@ export default function UploadView() {
     setLocalFallbackModel(state.settings.fallbackModel || 'gemini-2.0-flash');
   }, [state.settings.geminiApiKey, state.settings.defaultModel, state.settings.fallbackModel]);
 
-  const handleFile = useCallback(
-    async (file: File) => {
-      if (!file.name.endsWith('.pdf')) {
-        alert('Please upload a PDF file.');
+  const handleFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+
+      const pdfFile = files.find((f) => f.name.toLowerCase().endsWith('.pdf') || f.type === 'application/pdf');
+      const imageFiles = files.filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic)$/i.test(f.name));
+
+      if (!pdfFile && imageFiles.length === 0) {
+        alert('Please upload a PDF file or phone photos (.jpg, .png, .webp).');
         return;
       }
 
       dispatch({ type: 'SET_VIEW', view: 'PROCESSING' });
-      dispatch({ type: 'SET_PROGRESS', pct: 0, msg: 'Starting local PDF processing…' });
+      dispatch({
+        type: 'SET_PROGRESS',
+        pct: 0,
+        msg: pdfFile ? 'Starting local PDF processing…' : `Loading ${imageFiles.length} phone photo(s)…`,
+      });
 
       try {
         const paperId = uuidv4();
+        let result;
 
-        // 1. Save original PDF in IndexedDB for re-cropping & offline access
-        await savePaperPdf(paperId, file, file.name);
+        if (pdfFile) {
+          // 1. Save original PDF in IndexedDB for re-cropping & offline access
+          await savePaperPdf(paperId, pdfFile, pdfFile.name);
 
-        // 2. Run 100% Local High-Speed Question Slicing Engine
-        const result = await slicePDFWithGeminiVision(file, {
-          paperId,
-          fileName: file.name,
-          onProgress: (pct, msg) => dispatch({ type: 'SET_PROGRESS', pct, msg }),
-        });
+          // 2. Run Smart Slicer (100% Local for digital PDFs, AI Vision fallback for scanned PDFs)
+          result = await slicePDFWithGeminiVision(pdfFile, {
+            paperId,
+            fileName: pdfFile.name,
+            apiKey: state.settings.geminiApiKey,
+            model: state.settings.defaultModel,
+            fallbackModel: state.settings.fallbackModel,
+            useAiVision,
+            onProgress: (pct, msg) => dispatch({ type: 'SET_PROGRESS', pct, msg }),
+          });
+        } else {
+          const baseName = imageFiles.length === 1
+            ? imageFiles[0].name.replace(/\.[^.]+$/, '')
+            : `Photo Test (${imageFiles.length} pages)`;
+
+          result = await sliceImagesToQuestions(imageFiles, {
+            paperId,
+            fileName: baseName,
+            apiKey: state.settings.geminiApiKey,
+            model: state.settings.defaultModel,
+            fallbackModel: state.settings.fallbackModel,
+            useAiVision,
+            onProgress: (pct, msg) => dispatch({ type: 'SET_PROGRESS', pct, msg }),
+          });
+        }
 
         // 3. Save Question Images to IndexedDB
         dispatch({ type: 'SET_PROGRESS', pct: 90, msg: 'Saving question images to local database…' });
@@ -68,28 +99,27 @@ export default function UploadView() {
         dispatch({
           type: 'SET_PROGRESS',
           pct: 100,
-          msg: `Done! ${result.slices.length} questions sliced in <2s. Launching Pre-Test Review…`,
+          msg: `Done! ${result.slices.length} questions sliced. Launching Pre-Test Review…`,
         });
 
         setTimeout(() => dispatch({ type: 'SET_VIEW', view: 'PRE_TEST_REVIEW' }), 400);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        console.error('Error slicing PDF locally:', err);
-        alert(`Error slicing PDF locally:\n\n${msg}\n\nPlease check that the file is a valid JEE question paper PDF.`);
+        console.error('Error slicing paper:', err);
+        alert(`Error processing paper:\n\n${msg}\n\nPlease check that the file is a valid question paper PDF or image.`);
         dispatch({ type: 'SET_VIEW', view: 'UPLOAD' });
       }
     },
-    [dispatch]
+    [dispatch, state.settings.geminiApiKey, state.settings.defaultModel, state.settings.fallbackModel, useAiVision]
   );
 
   const onDrop = useCallback(
     (e: React.DragEvent) => {
       e.preventDefault();
       setIsDragging(false);
-      const file = e.dataTransfer.files[0];
-      if (file) handleFile(file);
+      if (e.dataTransfer.files?.length) handleFiles(e.dataTransfer.files);
     },
-    [handleFile]
+    [handleFiles]
   );
 
   return (
@@ -209,28 +239,42 @@ export default function UploadView() {
         onDrop={onDrop}
         onClick={() => fileRef.current?.click()}
       >
-        <div className="text-5xl mb-4">📄</div>
+        <div className="text-5xl mb-4">📄 📸</div>
         <p className="text-slate-200 font-semibold text-lg mb-1">
-          Drop your question paper PDF here
+          Drop your exam PDF or phone photos here
         </p>
         <p className="text-slate-400 text-sm">
-          or click to browse — PW, Allen, Resonance, FIITJEE, NTA formats supported
+          or click to browse — Digital PDFs, Scanned Sheets &amp; Phone Photos (PW, Allen, Resonance, FIITJEE, NTA)
         </p>
         <input
           ref={fileRef}
           type="file"
-          accept=".pdf"
+          accept=".pdf,image/*"
+          multiple
           className="hidden"
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }}
+          onChange={(e) => { if (e.target.files?.length) handleFiles(e.target.files); }}
         />
       </div>
+
+      {/* Optional AI Vision Toggle */}
+      <label className="flex items-center gap-2.5 text-xs text-slate-400 cursor-pointer select-none">
+        <input
+          type="checkbox"
+          checked={useAiVision}
+          onChange={(e) => setUseAiVision(e.target.checked)}
+          className="w-4 h-4 accent-indigo-500 rounded"
+        />
+        <span>
+          Use Gemini AI Vision for crooked phone photos (optional — default is <strong className="text-slate-200">100% offline local slicing</strong>)
+        </span>
+      </label>
 
       {/* Features */}
       <div className="grid grid-cols-3 gap-4 w-full max-w-lg text-center">
         {[
-          { icon: '⚡', title: '100% Local', desc: 'No server. PDF rendered in browser.' },
-          { icon: '🎯', title: 'Zero LaTeX Errors', desc: 'Images, not OCR. Perfect formulas.' },
-          { icon: '📊', title: 'Full Marking', desc: 'Partial, numerical, range support.' },
+          { icon: '⚡', title: '100% Offline CBT', desc: 'Runs locally in browser. Zero hotspot drops.' },
+          { icon: '🧠', title: 'AI Layout + Local', desc: 'Slices digital PDFs, scans & phone photos.' },
+          { icon: '📊', title: 'Exact Tolerances', desc: 'Partial, range & numerical grading.' },
         ].map((f) => (
           <div key={f.title} className="bg-exam-surface rounded-xl p-4 border border-exam-border">
             <div className="text-2xl mb-1">{f.icon}</div>

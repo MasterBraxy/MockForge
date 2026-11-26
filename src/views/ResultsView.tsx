@@ -6,11 +6,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import { useAppContext } from '../context/AppContext';
 import {
-  getResult,
   getResultsByPaper,
   getQuestionImage,
   getSolutionPdf,
 } from '../services/dbService';
+import { generateConceptualHint } from '../services/geminiService';
 import { TestResult, QuestionResult, SubjectResult } from '../types';
 
 type Filter = 'all' | 'correct' | 'partial' | 'incorrect' | 'unattempted';
@@ -249,7 +249,48 @@ function QuestionReviewCard({
   onView: () => void;
   onOpenSolution: () => void;
 }) {
+  const { state } = useAppContext();
   const [expanded, setExpanded] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
+  const [hintLoading, setHintLoading] = useState(false);
+
+  const handleGetHint = async () => {
+    if (hintLoading) return;
+    const apiKey = state.settings.geminiApiKey?.trim();
+    if (!apiKey) {
+      setHint(
+        'Offline First-Principles Checklist:\n' +
+        '• Identify the conserved quantity (Energy, Momentum, Charge, or Mass).\n' +
+        '• Check units, dimensions, and sign conventions before substituting numbers.\n' +
+        '• Test limiting/boundary cases (e.g. x → 0 or θ → 90°) to eliminate wrong options.\n' +
+        '• Add a Gemini API key in Settings for AI-generated question-specific hints.'
+      );
+      return;
+    }
+
+    setHintLoading(true);
+    try {
+      const imgRecord = await getQuestionImage(paperId, qResult.qNum);
+      if (!imgRecord) {
+        setHint('Question image not found in local storage.');
+        return;
+      }
+      const generated = await generateConceptualHint(
+        apiKey,
+        imgRecord.blob,
+        qResult.qNum,
+        String(qResult.officialAnswer),
+        state.settings.defaultModel,
+        state.settings.fallbackModel
+      );
+      setHint(generated);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setHint(`Could not fetch AI hint (${msg}).\n\nOffline tip: Re-check the governing law, free-body/circuit diagram, and unit conversions.`);
+    } finally {
+      setHintLoading(false);
+    }
+  };
 
   const statusColors = {
     CORRECT: 'border-green-500/50 bg-green-900/10',
@@ -332,17 +373,33 @@ function QuestionReviewCard({
             {qResult.reason}
           </div>
 
-          {/* Solution button if available */}
-          {hasSolutionPdf && (
-            <div className="flex justify-end pt-1">
+          {hint && (
+            <div className="bg-amber-950/30 border border-amber-500/40 rounded-xl p-4 text-sm text-amber-100 whitespace-pre-line">
+              <div className="font-bold text-amber-300 mb-1.5 flex items-center gap-1.5">
+                <span>🧠</span> First-Principles Conceptual Hint
+              </div>
+              {hint}
+            </div>
+          )}
+
+          {/* Action buttons */}
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <button
+              onClick={handleGetHint}
+              disabled={hintLoading}
+              className="px-4 py-2 bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-50"
+            >
+              {hintLoading ? '⏳ Thinking…' : '🧠 First-Principles Hint'}
+            </button>
+            {hasSolutionPdf && (
               <button
                 onClick={onOpenSolution}
                 className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center gap-1.5"
               >
                 💡 View Official Solution for Q{qResult.qNum}
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
     </div>

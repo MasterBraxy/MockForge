@@ -520,3 +520,62 @@ async function canvasToBase64(canvas: HTMLCanvasElement): Promise<string> {
     );
   });
 }
+
+// ---- First-Principles Conceptual Hint Generator ----
+export async function generateConceptualHint(
+  apiKey: string,
+  questionBlob: Blob,
+  qNum: number,
+  officialAnswer?: string,
+  model = DEFAULT_MODEL,
+  fallbackModel?: string,
+  onStatusUpdate?: (msg: string) => void
+): Promise<string> {
+  const ai = getClient(apiKey);
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const res = String(reader.result || '');
+      resolve(res.split(',')[1] || '');
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(questionBlob);
+  });
+
+  const mimeType = questionBlob.type || 'image/webp';
+  const prompt = `You are a JEE Physics/Chemistry/Mathematics mentor helping a student understand Question ${qNum} from first principles.
+${officialAnswer ? `The official answer is: ${officialAnswer}.` : ''}
+
+Provide a concise, high-clarity **first-principles conceptual hint** (3-5 short bullet points):
+1. **Core Principle / Law:** Name the exact fundamental law, theorem, or reaction mechanism involved.
+2. **Starting Setup:** Show the key equation, conservation law, or boundary condition to set up first.
+3. **Common Trap:** Warn about the most frequent sign, unit, or edge-case mistake students make here.
+4. **Nudge:** Give the next logical step toward the solution without writing a long wall of text.
+
+Keep it crisp, encouraging, and easy to read on a phone or laptop.`;
+
+  const response = await executeGeminiWithRetry(
+    async (activeModel) => {
+      return await ai.models.generateContent({
+        model: activeModel,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType, data: base64 } },
+              { text: prompt },
+            ],
+          },
+        ],
+        config: { temperature: 0.2 },
+      });
+    },
+    {
+      primaryModel: model,
+      fallbackModel,
+      onStatusUpdate,
+    }
+  );
+
+  return response.text?.trim() || 'Could not generate a hint for this question.';
+}
