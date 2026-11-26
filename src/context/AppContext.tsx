@@ -1,0 +1,251 @@
+// ============================================================
+// Global App State & Context (React Context + useReducer)
+// ============================================================
+
+import React, {
+  createContext,
+  useContext,
+  useReducer,
+  useCallback,
+  useEffect,
+  useRef,
+} from 'react';
+import {
+  AppSettings,
+  AppView,
+  ExamSession,
+  PaperMetadata,
+  QuestionState,
+  QuestionStatus,
+  UserResponse,
+  Theme,
+} from '../types';
+import {
+  saveSession,
+  getSettings,
+  saveSettings,
+} from '../services/dbService';
+
+// ---- State Shape ----
+interface AppState {
+  view: AppView;
+  settings: AppSettings;
+  activePaper: PaperMetadata | null;
+  activeSession: ExamSession | null;
+  processingProgress: { pct: number; msg: string };
+}
+
+const DEFAULT_SETTINGS: AppSettings = {
+  geminiApiKey: '',
+  theme: 'DARK',
+  invertQuestionImage: false,
+  defaultModel: 'gemini-3.8-flash',
+  fallbackModel: 'gemini-2.0-flash',
+};
+
+const initialState: AppState = {
+  view: 'HOME',
+  settings: DEFAULT_SETTINGS,
+  activePaper: null,
+  activeSession: null,
+  processingProgress: { pct: 0, msg: '' },
+};
+
+// ---- Actions ----
+type Action =
+  | { type: 'SET_VIEW'; view: AppView }
+  | { type: 'SET_SETTINGS'; settings: Partial<AppSettings> }
+  | { type: 'SET_PAPER'; paper: PaperMetadata }
+  | { type: 'SET_SESSION'; session: ExamSession }
+  | { type: 'UPDATE_QUESTION'; qState: QuestionState }
+  | { type: 'SET_ACTIVE_Q'; qNum: number; subjectName: string }
+  | { type: 'SET_PROGRESS'; pct: number; msg: string }
+  | { type: 'PAUSE_RESUME' }
+  | { type: 'SUBMIT_EXAM' }
+  | { type: 'RESET' };
+
+function reducer(state: AppState, action: Action): AppState {
+  switch (action.type) {
+    case 'SET_VIEW':
+      return { ...state, view: action.view };
+
+    case 'SET_SETTINGS':
+      return { ...state, settings: { ...state.settings, ...action.settings } };
+
+    case 'SET_PAPER':
+      return { ...state, activePaper: action.paper };
+
+    case 'SET_SESSION':
+      return { ...state, activeSession: action.session };
+
+    case 'UPDATE_QUESTION': {
+      if (!state.activeSession) return state;
+      const updated = state.activeSession.questions.map((q) =>
+        q.qNum === action.qState.qNum ? action.qState : q
+      );
+      return {
+        ...state,
+        activeSession: { ...state.activeSession, questions: updated },
+      };
+    }
+
+    case 'SET_ACTIVE_Q':
+      if (!state.activeSession) return state;
+      return {
+        ...state,
+        activeSession: {
+          ...state.activeSession,
+          activeQNum: action.qNum,
+          activeSubjectName: action.subjectName,
+        },
+      };
+
+    case 'SET_PROGRESS':
+      return { ...state, processingProgress: { pct: action.pct, msg: action.msg } };
+
+    case 'PAUSE_RESUME':
+      if (!state.activeSession) return state;
+      return {
+        ...state,
+        activeSession: {
+          ...state.activeSession,
+          isPaused: !state.activeSession.isPaused,
+        },
+      };
+
+    case 'SUBMIT_EXAM':
+      if (!state.activeSession) return state;
+      return {
+        ...state,
+        activeSession: {
+          ...state.activeSession,
+          submittedAt: Date.now(),
+        },
+        view: 'ANSWER_KEY_INPUT',
+      };
+
+    case 'RESET':
+      return { ...initialState, settings: state.settings };
+
+    default:
+      return state;
+  }
+}
+
+// ---- Context ----
+interface AppContextValue {
+  state: AppState;
+  dispatch: React.Dispatch<Action>;
+  updateQuestion: (qState: QuestionState) => void;
+  navigateToQuestion: (qNum: number) => void;
+  updateSettings: (settings: Partial<AppSettings>) => void;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+// ---- Provider ----
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [state, dispatch] = useReducer(reducer, initialState);
+  const autoSaveRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Load settings from IndexedDB on mount
+  useEffect(() => {
+    getSettings().then((saved) => {
+      if (saved) {
+        // Auto-migrate any legacy gemini-2.5 stored in IndexedDB to gemini-3.8-flash
+        let settingsChanged = false;
+        if (!saved.defaultModel || saved.defaultModel.includes('gemini-2.5')) {
+          saved.defaultModel = 'gemini-3.8-flash';
+          settingsChanged = true;
+        }
+        if (!saved.fallbackModel || saved.fallbackModel.includes('gemini-2.5')) {
+          saved.fallbackModel = 'gemini-2.0-flash';
+          settingsChanged = true;
+        }
+        if (settingsChanged) {
+          saveSettings(saved).catch(console.error);
+        }
+        dispatch({ type: 'SET_SETTINGS', settings: saved });
+      } else {
+        saveSettings(DEFAULT_SETTINGS).catch(console.error);
+      }
+    });
+  }, []);
+
+  // Apply theme class on body
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', state.settings.theme === 'DARK');
+  }, [state.settings.theme]);
+
+  // Auto-save session every 5 seconds
+  useEffect(() => {
+    if (!state.activeSession || state.activeSession.submittedAt) {
+      if (autoSaveRef.current) clearInterval(autoSaveRef.current);
+      return;
+    }
+    autoSaveRef.current = setInterval(() => {
+      if (state.activeSession) {
+        saveSession(state.activeSession).catch(console.error);
+      }
+    }, 5000);
+    return () => {
+      if (autoSaveRef.current) clearInterval(autoSaveRef.current);
+    };
+  }, [state.activeSession]);
+
+  const updateQuestion = useCallback((qState: QuestionState) => {
+    dispatch({ type: 'UPDATE_QUESTION', qState });
+  }, []);
+
+  const navigateToQuestion = useCallback(
+    (qNum: number) => {
+      if (!state.activePaper) return;
+      let subjectName = '';
+      for (const sub of state.activePaper.subjects) {
+        if (qNum >= sub.questionRange.start && qNum <= sub.questionRange.end) {
+          subjectName = sub.name;
+          break;
+        }
+      }
+      dispatch({ type: 'SET_ACTIVE_Q', qNum, subjectName });
+    },
+    [state.activePaper]
+  );
+
+  const updateSettings = useCallback((settings: Partial<AppSettings>) => {
+    dispatch({ type: 'SET_SETTINGS', settings });
+    saveSettings({ ...state.settings, ...settings }).catch(console.error);
+  }, [state.settings]);
+
+  return (
+    <AppContext.Provider value={{ state, dispatch, updateQuestion, navigateToQuestion, updateSettings }}>
+      {children}
+    </AppContext.Provider>
+  );
+}
+
+export function useAppContext(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useAppContext must be used inside AppProvider');
+  return ctx;
+}
+
+// ---- Session Factory ----
+export function createExamSession(paper: PaperMetadata): ExamSession {
+  const questions: QuestionState[] = Array.from({ length: paper.totalQuestions }, (_, i) => ({
+    qNum: i + 1,
+    status: 'NOT_VISITED' as QuestionStatus,
+    timeSpentMs: 0,
+  }));
+
+  return {
+    id: `session-${Date.now()}`,
+    paperId: paper.id,
+    startedAt: Date.now(),
+    pausedMs: 0,
+    isPaused: false,
+    questions,
+    activeQNum: 1,
+    activeSubjectName: paper.subjects[0]?.name ?? '',
+  };
+}

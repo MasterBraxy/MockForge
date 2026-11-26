@@ -1,0 +1,393 @@
+// ============================================================
+// 100% Local Instruction & Marking Scheme Parser
+// Zero Gemini API calls required — runs 100% in browser
+// ============================================================
+
+import { ExamType, PaperMetadata, SectionRule, SubjectInfo, QuestionType } from '../types';
+
+export interface MarkingSchemePreset {
+  id: string;
+  name: string;
+  description: string;
+  totalQuestions: number;
+  totalMarks: number;
+  examType: ExamType;
+  durationMinutes: number;
+  subjects: SubjectInfo[];
+}
+
+// ---- Standard Coaching Presets ----
+export const MARKING_PRESETS: MarkingSchemePreset[] = [
+  {
+    id: 'pw-adv-48',
+    name: 'PW / Allen JEE Adv (48Q, 180M)',
+    description: '16 Qs per subject: 4 Single (+3/-1), 3 Multi (+4/-2 partial), 6 Numerical (+4/0), 3 Matching (+4/-1)',
+    totalQuestions: 48,
+    totalMarks: 180,
+    examType: 'JEE_ADVANCED',
+    durationMinutes: 180,
+    subjects: createJeeAdvSubjectTemplate(48, [
+      { name: 'Section 1', type: 'SINGLE_CORRECT', count: 4, full: 3, neg: -1, partial: 'NONE' },
+      { name: 'Section 2', type: 'MULTI_CORRECT', count: 3, full: 4, neg: -2, partial: 'JEE_ADV_PARTIAL' },
+      { name: 'Section 3', type: 'NUMERICAL', count: 6, full: 4, neg: 0, partial: 'NONE' },
+      { name: 'Section 4', type: 'MATCHING_LIST', count: 3, full: 4, neg: -1, partial: 'NONE' },
+    ]),
+  },
+  {
+    id: 'jee-adv-51',
+    name: 'Resonance / Allen JEE Adv (51Q, 180M)',
+    description: '17 Qs per subject: 4 Single (+3/-1), 3 Multi (+4/-2 partial), 6 Numerical (+4/0), 4 Matching (+3/-1)',
+    totalQuestions: 51,
+    totalMarks: 180,
+    examType: 'JEE_ADVANCED',
+    durationMinutes: 180,
+    subjects: createJeeAdvSubjectTemplate(51, [
+      { name: 'Section 1', type: 'SINGLE_CORRECT', count: 4, full: 3, neg: -1, partial: 'NONE' },
+      { name: 'Section 2', type: 'MULTI_CORRECT', count: 3, full: 4, neg: -2, partial: 'JEE_ADV_PARTIAL' },
+      { name: 'Section 3', type: 'NUMERICAL', count: 6, full: 4, neg: 0, partial: 'NONE' },
+      { name: 'Section 4', type: 'MATCHING_LIST', count: 4, full: 3, neg: -1, partial: 'NONE' },
+    ]),
+  },
+  {
+    id: 'jee-adv-54',
+    name: 'Official NTA JEE Adv (54Q, 180M)',
+    description: '18 Qs per subject: 6 Single (+3/-1), 6 Multi (+4/-2 partial), 6 Numerical (+4/0)',
+    totalQuestions: 54,
+    totalMarks: 180,
+    examType: 'JEE_ADVANCED',
+    durationMinutes: 180,
+    subjects: createJeeAdvSubjectTemplate(54, [
+      { name: 'Section 1', type: 'SINGLE_CORRECT', count: 6, full: 3, neg: -1, partial: 'NONE' },
+      { name: 'Section 2', type: 'MULTI_CORRECT', count: 6, full: 4, neg: -2, partial: 'JEE_ADV_PARTIAL' },
+      { name: 'Section 3', type: 'NUMERICAL', count: 6, full: 4, neg: 0, partial: 'NONE' },
+    ]),
+  },
+  {
+    id: 'jee-main-75',
+    name: 'NTA JEE Main (75Q, 300M)',
+    description: '25 Qs per subject: Sec A (20 Single, +4/-1), Sec B (5 of 10 Numerical, +4/-1)',
+    totalQuestions: 75,
+    totalMarks: 300,
+    examType: 'JEE_MAIN',
+    durationMinutes: 180,
+    subjects: createJeeMainSubjectTemplate(),
+  },
+];
+
+function createJeeAdvSubjectTemplate(
+  totalQuestions: number,
+  sectionPattern: Array<{
+    name: string;
+    type: QuestionType;
+    count: number;
+    full: number;
+    neg: number;
+    partial: 'JEE_ADV_PARTIAL' | 'NONE';
+  }>
+): SubjectInfo[] {
+  const subjects = ['PHYSICS', 'CHEMISTRY', 'MATHEMATICS'];
+  const perSubject = Math.floor(totalQuestions / 3);
+  let globalQ = 1;
+
+  return subjects.map((subName) => {
+    const subStart = globalQ;
+    const sections: SectionRule[] = [];
+
+    for (const sec of sectionPattern) {
+      const start = globalQ;
+      const end = globalQ + sec.count - 1;
+      globalQ = end + 1;
+
+      sections.push({
+        sectionName: sec.name,
+        questionType: sec.type,
+        questionRange: { start, end },
+        fullMarks: sec.full,
+        negativeMarks: sec.neg,
+        partialMarkingMode: sec.partial,
+        numericalRule: 'ROUND_OR_TRUNCATE_2_DECIMALS',
+      });
+    }
+
+    return {
+      name: subName,
+      questionRange: { start: subStart, end: subStart + perSubject - 1 },
+      sections,
+    };
+  });
+}
+
+function createJeeMainSubjectTemplate(): SubjectInfo[] {
+  const subjects = ['PHYSICS', 'CHEMISTRY', 'MATHEMATICS'];
+  let globalQ = 1;
+
+  return subjects.map((subName) => {
+    const subStart = globalQ;
+    const sections: SectionRule[] = [
+      {
+        sectionName: 'Section A (MCQ)',
+        questionType: 'SINGLE_CORRECT',
+        questionRange: { start: globalQ, end: globalQ + 19 },
+        fullMarks: 4,
+        negativeMarks: -1,
+        partialMarkingMode: 'NONE',
+      },
+      {
+        sectionName: 'Section B (Numerical)',
+        questionType: 'NUMERICAL',
+        questionRange: { start: globalQ + 20, end: globalQ + 24 },
+        fullMarks: 4,
+        negativeMarks: -1,
+        partialMarkingMode: 'NONE',
+        maxAttempts: 5,
+        numericalRule: 'ROUND_OR_TRUNCATE_2_DECIMALS',
+      },
+    ];
+    globalQ += 25;
+
+    return {
+      name: subName,
+      questionRange: { start: subStart, end: subStart + 24 },
+      sections,
+    };
+  });
+}
+
+/**
+ * 100% Local Front-matter Text Parser.
+ * Scans raw text of instructions pages (before Q1) to automatically detect:
+ * durationMinutes, totalMarks, examType, and sections.
+ */
+export function parseLocalPaperInstructions(
+  frontMatterTexts: string[],
+  totalQuestionsDetected: number,
+  paperId: string,
+  fileName = 'JEE Test Paper'
+): PaperMetadata {
+  const fullText = frontMatterTexts.join('\n');
+
+  // 1. Duration
+  let durationMinutes = 180;
+  const durMatch =
+    fullText.match(/(\d+)\s*(?:Minutes|Mins|Min)\b/i) ||
+    fullText.match(/(\d+)\s*(?:Hours|Hrs|Hr)\b/i);
+  if (durMatch) {
+    const val = parseInt(durMatch[1], 10);
+    durationMinutes = val <= 10 ? val * 60 : val;
+  }
+
+  // 2. Total Marks
+  let totalMarks = 180;
+  const marksMatch =
+    fullText.match(/(?:Maximum\s*Marks|Max\s*Marks|Total\s*Marks)[\s:=-]+(\d+)/i) ||
+    fullText.match(/(\d{3})\s*Marks/i);
+  if (marksMatch) {
+    totalMarks = parseInt(marksMatch[1], 10);
+  } else if (totalQuestionsDetected === 75) {
+    totalMarks = 300;
+  } else if (totalQuestionsDetected === 48 || totalQuestionsDetected === 54 || totalQuestionsDetected === 51) {
+    totalMarks = 180;
+  } else {
+    totalMarks = totalQuestionsDetected * 4;
+  }
+
+  // 3. Exam Type
+  const isAdv =
+    /ADVANCED|JEE\s*\(ADVANCED\)|Partial\s*Mark|SECTION\s*-\s*2|SECTION\s*-\s*3/i.test(fullText);
+  const examType: ExamType = isAdv ? 'JEE_ADVANCED' : totalQuestionsDetected === 75 ? 'JEE_MAIN' : 'JEE_ADVANCED';
+
+  // 4. Title
+  let title = fileName.replace(/\.pdf$/i, '').trim();
+  const titleMatch = fullText.match(/(PW|Allen|Resonance|FIITJEE|NTA|AITS|FT|Major\s*Test[^\n]+)/i);
+  if (titleMatch && titleMatch[0]) {
+    title = `${titleMatch[0].trim()} - ${title}`;
+  }
+
+  // 5. Try to parse SECTION-1..SECTION-4 blocks independently from front-matter text
+  const parsedPattern = parseSectionBlocksFromText(fullText);
+
+  let matchedPreset = MARKING_PRESETS.find((p) => p.totalQuestions === totalQuestionsDetected);
+  if (!matchedPreset) {
+    if (examType === 'JEE_MAIN' || totalQuestionsDetected === 75) {
+      matchedPreset = MARKING_PRESETS.find((p) => p.id === 'jee-main-75');
+    } else {
+      matchedPreset = MARKING_PRESETS[0]; // PW 48Q default
+    }
+  }
+
+  // Deep clone subjects from parsedPattern (if valid) or preset
+  const totalQ = totalQuestionsDetected || matchedPreset?.totalQuestions || 48;
+  const perSubject = Math.floor(totalQ / 3);
+  const patternCount = parsedPattern.reduce((acc, s) => acc + s.count, 0);
+  const useParsedPattern = parsedPattern.length >= 2 && patternCount === perSubject;
+
+  let globalQ = 1;
+
+  const subjects: SubjectInfo[] = ['PHYSICS', 'CHEMISTRY', 'MATHEMATICS'].map((name, sIdx) => {
+    const subStart = globalQ;
+
+    if (useParsedPattern) {
+      const sections: SectionRule[] = parsedPattern.map((p) => {
+        const start = globalQ;
+        const end = globalQ + p.count - 1;
+        globalQ = end + 1;
+        return {
+          sectionName: p.name,
+          questionType: p.type,
+          questionRange: { start, end },
+          fullMarks: p.full,
+          negativeMarks: p.neg,
+          partialMarkingMode: p.partial,
+          numericalRule: 'ROUND_OR_TRUNCATE_2_DECIMALS',
+        };
+      });
+      return {
+        name,
+        questionRange: { start: subStart, end: globalQ - 1 },
+        sections,
+      };
+    }
+
+    const baseSections = matchedPreset?.subjects[sIdx]?.sections || [
+      {
+        sectionName: 'Section 1',
+        questionType: 'SINGLE_CORRECT' as QuestionType,
+        questionRange: { start: subStart, end: subStart + perSubject - 1 },
+        fullMarks: 4,
+        negativeMarks: -1,
+        partialMarkingMode: 'NONE' as const,
+      },
+    ];
+
+    // Re-index ranges sequentially
+    const sections: SectionRule[] = baseSections.map((sec) => {
+      const count = sec.questionRange.end - sec.questionRange.start + 1;
+      const start = globalQ;
+      const end = globalQ + count - 1;
+      globalQ = end + 1;
+      return {
+        ...sec,
+        questionRange: { start, end },
+      };
+    });
+
+    return {
+      name,
+      questionRange: { start: subStart, end: globalQ - 1 },
+      sections,
+    };
+  });
+
+  const computedTotalMarks = subjects.reduce(
+    (sum, sub) =>
+      sum +
+      sub.sections.reduce(
+        (sSum, sec) => sSum + (sec.questionRange.end - sec.questionRange.start + 1) * sec.fullMarks,
+        0
+      ),
+    0
+  );
+
+  return {
+    id: paperId,
+    title,
+    examType,
+    durationMinutes,
+    totalMarks: computedTotalMarks || totalMarks,
+    totalQuestions: totalQ,
+    subjects,
+  };
+}
+
+function parseSectionBlocksFromText(fullText: string): Array<{
+  name: string;
+  type: QuestionType;
+  count: number;
+  full: number;
+  neg: number;
+  partial: 'JEE_ADV_PARTIAL' | 'NONE';
+}> {
+  const sectionRegex = /SECTION\s*[-–:]?\s*(\d+)/gi;
+  const matches = Array.from(fullText.matchAll(sectionRegex));
+  if (matches.length === 0) return [];
+
+  const seen = new Set<string>();
+  const results: Array<{
+    name: string;
+    type: QuestionType;
+    count: number;
+    full: number;
+    neg: number;
+    partial: 'JEE_ADV_PARTIAL' | 'NONE';
+  }> = [];
+
+  for (let i = 0; i < matches.length; i++) {
+    const secNum = matches[i][1];
+    if (seen.has(secNum)) continue;
+    seen.add(secNum);
+
+    const startIdx = matches[i].index ?? 0;
+    const endIdx = i + 1 < matches.length ? (matches[i + 1].index ?? fullText.length) : fullText.length;
+    const block = fullText.slice(startIdx, Math.min(endIdx, startIdx + 1200));
+
+    // Question type
+    let type: QuestionType = 'SINGLE_CORRECT';
+    if (/MATCHING|LIST\s*[-–]?\s*I/i.test(block)) {
+      type = 'MATCHING_LIST';
+    } else if (/ONE\s+OR\s+MORE|MORE\s+THAN\s+ONE/i.test(block)) {
+      type = 'MULTI_CORRECT';
+    } else if (/NUMERICAL|INTEGER|DECIMAL/i.test(block)) {
+      type = 'NUMERICAL';
+    }
+
+    // Question count
+    let count = 0;
+    const countWordMap: Record<string, number> = {
+      THREE: 3, FOUR: 4, FIVE: 5, SIX: 6, SEVEN: 7, EIGHT: 8, TEN: 10, TWENTY: 20,
+    };
+    const wordMatch = block.match(/\b(THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|TEN|TWENTY)\s*\(?0?\d*\)?\s*(?:questions|Q)/i);
+    if (wordMatch) {
+      count = countWordMap[wordMatch[1].toUpperCase()] || 0;
+    } else {
+      const numMatch = block.match(/contains\s+(?:\w+\s+)?\(?0?(\d+)\)?\s*questions/i) || block.match(/\(?0?(\d+)\)?\s*questions/i);
+      if (numMatch) count = parseInt(numMatch[1], 10);
+    }
+    if (count <= 0) {
+      count = type === 'SINGLE_CORRECT' ? 4 : type === 'MULTI_CORRECT' ? 3 : type === 'NUMERICAL' ? 6 : 3;
+    }
+
+    // Full marks (parsed independently per section block)
+    let full = type === 'SINGLE_CORRECT' ? 3 : 4;
+    const fullMatch =
+      block.match(/Full\s*Marks\s*[:+\s]*\+?(\d+)/i) ||
+      block.match(/\+\s*(\d+)\s*(?:If|for\s*each|mark)/i);
+    if (fullMatch) {
+      full = parseInt(fullMatch[1] || fullMatch[2], 10) || full;
+    }
+
+    // Negative marks (parsed independently per section block)
+    let neg = type === 'NUMERICAL' ? 0 : type === 'MULTI_CORRECT' ? -2 : -1;
+    if (/No\s*Negative|Zero\s*Marks\s*in\s*all\s*other|Negative\s*Marks\s*[:\s]*0\b/i.test(block) && !/-\s*[12]/.test(block)) {
+      neg = 0;
+    } else {
+      const negMatch = block.match(/Negative\s*Marks\s*[:\s]*(-\s*\d+)/i) || block.match(/(-\s*[12])\s*(?:In\s*all|If|mark|for)/i);
+      if (negMatch) {
+        neg = parseInt(negMatch[1].replace(/\s+/g, ''), 10);
+      }
+    }
+
+    const partial: 'JEE_ADV_PARTIAL' | 'NONE' =
+      type === 'MULTI_CORRECT' || /Partial\s*Marks/i.test(block) ? 'JEE_ADV_PARTIAL' : 'NONE';
+
+    results.push({
+      name: `Section ${secNum}`,
+      type,
+      count,
+      full,
+      neg,
+      partial,
+    });
+  }
+
+  return results;
+}
