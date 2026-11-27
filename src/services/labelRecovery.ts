@@ -118,9 +118,8 @@ export function measureLabels(
   for (const a of anchors) {
     const col = deps.columns.find(c => c.pageIndex === a.pageIndex && c.colIndex === a.colIndex);
     if (!col) continue;
-    const region: Box = { x: col.x0, y: Math.max(0, a.topY - 4 * scale), w: (col.x1 - col.x0) * 0.42, h: 40 * scale };
-    const mask = inkMask(deps.getRaster(col), region, 24 * scale);
-    for (const [top, bottom] of rowBands(mask)) {
+    const region: Box = { x: col.x0, y: Math.max(0, a.topY - 2 * scale), w: (col.x1 - col.x0) * 0.55, h: 24 * scale };
+    const mask = inkMask(deps.getRaster(col), region, 24 * scale);    for (const [top, bottom] of rowBands(mask)) {
       if (bottom - top < 5 * scale) continue;
       const word = firstWord(mask, top, bottom, Math.ceil((bottom - top) * 0.4));
       // A "Qn" label is wider than it is tall, but not a whole phrase.
@@ -151,21 +150,22 @@ export function findCandidates(
   column: ColumnRef, raster: Raster, g: LabelGeometry, yFrom: number, yTo: number,
 ): Candidate[] {
   if (yTo - yFrom < g.h) return [];
-  const tol = Math.ceil(g.h * 0.5);
+  const tol = Math.ceil(g.h * 0.7);
   const left = Math.max(column.x0, column.x0 + g.dxMin - tol);
-  const right = Math.min(column.x1, column.x0 + g.dxMax + g.wMax * 1.5 + tol);
+  const right = Math.min(column.x1, column.x0 + g.dxMax + g.wMax * 2 + tol);
   const region: Box = { x: left, y: yFrom, w: right - left, h: yTo - yFrom };
-  const mask = inkMask(raster, region, Math.ceil(g.h * 2.5));
+  // Use a larger maxRun to erase matching-list table rules (which can span the whole column).
+  const mask = inkMask(raster, region, Math.ceil(g.h * 5));
   // Rows are grouped using only the strip where a label can START, so indented text is ignored.
   const startW = Math.min(mask.width, Math.ceil(g.dxMax - g.dxMin + 2 * tol));
   const startStrip = crop(mask, { x: 0, y: 0, w: startW, h: mask.height });
   const out: Candidate[] = [];
   for (const [top, bottom] of rowBands(startStrip)) {
     const height = bottom - top;
-    if (height < g.h * 0.7 || height > g.h * 1.5) continue;
-    const word = firstWord(mask, top, bottom, Math.ceil(g.h * 0.4));
+    if (height < g.h * 0.65 || height > g.h * 1.6) continue;
+    const word = firstWord(mask, top, bottom, Math.ceil(g.h * 0.5));
     if (!word || word.x >= startW) continue;
-    if (word.w < g.wMin * 0.7 || word.w > g.wMax * 1.5) continue;
+    if (word.w < g.wMin * 0.6 || word.w > g.wMax * 2) continue;
     out.push({
       column,
       box: { x: Math.floor(region.x) + word.x, y: Math.floor(region.y) + word.y, w: word.w, h: word.h },
@@ -210,7 +210,7 @@ export async function recoverMissingAnchors(
       const g = geometry.get(col.colIndex);
       if (!g) { log(`no label geometry for column ${col.colIndex}`); continue; }
       const raster = deps.getRaster(col);
-      const yFrom = c === from ? prev.topY + g.h * 1.5 : raster.height * TOP_FRAC;
+      const yFrom = c === from ? prev.topY + Math.round(g.h * 0.5) : raster.height * TOP_FRAC;
       const yTo = c === to ? next.topY - 2 : raster.height * BOTTOM_FRAC;
       candidates.push(...findCandidates(col, raster, g, yFrom, yTo));
     }

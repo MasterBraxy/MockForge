@@ -1,5 +1,5 @@
 // ============================================================
-// Upload & Processing View
+// Upload View – Modern SaaS design
 // ============================================================
 
 import React, { useCallback, useState, useRef } from 'react';
@@ -54,10 +54,7 @@ export default function UploadView() {
         let result;
 
         if (pdfFile) {
-          // 1. Save original PDF in IndexedDB for re-cropping & offline access
           await savePaperPdf(paperId, pdfFile, pdfFile.name);
-
-          // 2. Run Smart Slicer (100% Local for digital PDFs, AI Vision fallback for scanned PDFs)
           result = await slicePDFWithGeminiVision(pdfFile, {
             paperId,
             fileName: pdfFile.name,
@@ -83,16 +80,13 @@ export default function UploadView() {
           });
         }
 
-        // 3. Save Question Images to IndexedDB
         dispatch({ type: 'SET_PROGRESS', pct: 90, msg: 'Saving question images to local database…' });
         await saveQuestionImagesBatch(paperId, result.slices);
 
-        // 4. Save Constants Sheet if present
         if (result.constantsBlob) {
           await saveConstantsImage(paperId, result.constantsBlob);
         }
 
-        // 5. Save Paper Metadata
         dispatch({ type: 'SET_PROGRESS', pct: 95, msg: 'Saving paper structure…' });
         await savePaper(result.metadata);
 
@@ -124,186 +118,199 @@ export default function UploadView() {
   );
 
   return (
-    <div className="min-h-screen bg-exam-bg flex flex-col items-center justify-center p-6 gap-6">
-      {/* Header */}
-      <div className="text-center">
-        <h1 className="text-4xl font-bold text-white mb-2">MockForge</h1>
-        <p className="text-slate-400 text-lg">Upload any JEE / coaching question paper PDF to begin</p>
-      </div>
-
-      {/* Drop Zone (Primary Action) */}
-      <div
-        className={`w-full max-w-lg border-2 border-dashed rounded-2xl p-12 text-center cursor-pointer
-          transition-all duration-200 ${
-            isDragging
-              ? 'border-indigo-400 bg-indigo-500/10'
-              : 'border-exam-border bg-exam-surface hover:border-indigo-500/60 hover:bg-exam-card'
-          }`}
-        onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-        onDragLeave={() => setIsDragging(false)}
-        onDrop={onDrop}
-        onClick={() => fileRef.current?.click()}
-      >
-        <div className="text-5xl mb-4">📄 📸</div>
-        <p className="text-slate-200 font-semibold text-lg mb-1">
-          Drop your exam PDF or phone photos here
-        </p>
-        <p className="text-slate-400 text-sm">
-          or click to browse — Digital PDFs, Scanned Sheets &amp; Phone Photos (PW, Allen, Resonance, FIITJEE, NTA)
-        </p>
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".pdf,image/*"
-          multiple
-          className="hidden"
-          onChange={(e) => { if (e.target.files?.length) handleFiles(e.target.files); }}
-        />
-      </div>
-
-      {/* Optional AI Vision Toggle */}
-      <label className="flex items-center gap-2.5 text-xs text-slate-400 cursor-pointer select-none">
-        <input
-          type="checkbox"
-          checked={useAiVision}
-          onChange={(e) => setUseAiVision(e.target.checked)}
-          className="w-4 h-4 accent-indigo-500 rounded"
-        />
-        <span>
-          Use Gemini AI Vision for crooked phone photos (optional — default is <strong className="text-slate-200">100% offline local slicing</strong>)
-        </span>
-      </label>
-
-      {/* Collapsible Optional AI Settings */}
-      <div className="w-full max-w-lg">
+    <div className="min-h-screen bg-exam-bg text-exam-text flex flex-col">
+      {/* Nav */}
+      <nav className="bg-exam-surface border-b border-exam-border px-6 py-4 flex items-center justify-between sticky top-0 z-50">
+        <div className="flex items-center gap-3 cursor-pointer" onClick={() => dispatch({ type: 'SET_VIEW', view: 'HOME' })}>
+          <div className="w-8 h-8 rounded-lg bg-gradient-brand flex items-center justify-center shadow-glow-purple">
+            <span className="text-white font-bold text-sm">M</span>
+          </div>
+          <span className="text-xl font-bold text-white tracking-tight">MockForge</span>
+        </div>
         <button
-          type="button"
-          onClick={() => setShowAiSettings((prev) => !prev)}
-          className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl bg-exam-surface border border-exam-border hover:border-indigo-500/50 text-xs text-slate-300 transition-colors"
+          onClick={() => dispatch({ type: 'SET_VIEW', view: 'HOME' })}
+          className="text-exam-muted hover:text-exam-text text-sm transition-colors flex items-center gap-1"
         >
-          <span className="flex items-center gap-2 font-medium">
-            <span>⚙️</span>
-            <span>AI Settings (Optional — for Hints &amp; Phone Photos)</span>
-          </span>
-          <span className="flex items-center gap-2">
-            {state.settings.geminiApiKey && (
-              <span className="text-emerald-400 font-medium">✓ Key saved</span>
-            )}
-            <span className="text-slate-500">{showAiSettings ? '▲' : '▼'}</span>
-          </span>
+          ← Back to Papers
         </button>
+      </nav>
 
-        {showAiSettings && (
-          <div className="mt-2 bg-exam-surface rounded-2xl p-6 border border-exam-border space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-2">
-                Gemini API Key <span className="text-slate-500 text-xs">(optional — for hints &amp; phone photo AI vision)</span>
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={localKey}
-                  onChange={(e) => setLocalKey(e.target.value)}
-                  placeholder="AIzaSy..."
-                  className="flex-1 bg-exam-card border border-exam-border rounded-lg px-4 py-2.5
-                             text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500
-                             text-sm font-mono"
-                />
-                <button
-                  onClick={() => updateSettings({ geminiApiKey: localKey })}
-                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg
-                             text-sm font-semibold transition-colors"
-                >
-                  Save
-                </button>
-              </div>
+      <div className="flex-1 flex flex-col items-center justify-center p-6 gap-6 max-w-2xl mx-auto w-full">
+        {/* Header */}
+        <div className="text-center">
+          <h1 className="text-3xl font-black text-white mb-2 tracking-tight">
+            Upload Paper
+          </h1>
+          <p className="text-exam-muted">
+            Any JEE / coaching PDF or phone photo — sliced locally, offline
+          </p>
+        </div>
+
+        {/* Drop Zone */}
+        <div
+          className={`w-full border-2 border-dashed rounded-2xl p-10 text-center cursor-pointer transition-all duration-200 ${
+            isDragging
+              ? 'border-brand-purple bg-brand-purple/10 shadow-brand-purple'
+              : 'border-exam-border bg-exam-surface hover:border-brand-purple/50 hover:bg-exam-card hover:shadow-card'
+          }`}
+          onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={onDrop}
+          onClick={() => fileRef.current?.click()}
+        >
+          <div className="flex justify-center gap-3 mb-4">
+            <div className="w-14 h-14 rounded-2xl bg-brand-purple/20 border border-brand-purple/30 flex items-center justify-center text-2xl">
+              📄
+            </div>
+            <div className="w-14 h-14 rounded-2xl bg-brand-teal/20 border border-brand-teal/30 flex items-center justify-center text-2xl">
+              📸
+            </div>
+          </div>
+          <p className="text-white font-bold text-lg mb-1">
+            {isDragging ? 'Drop it here!' : 'Drop your exam PDF or phone photos'}
+          </p>
+          <p className="text-exam-muted text-sm">
+            or <span className="text-brand-purple font-medium">click to browse</span> — Digital PDFs, Scanned Sheets & Phone Photos
+          </p>
+          <p className="text-exam-muted text-xs mt-2">PW · Allen · Resonance · FIITJEE · NTA</p>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".pdf,image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => { if (e.target.files?.length) handleFiles(e.target.files); }}
+          />
+        </div>
+
+        {/* AI Vision Toggle */}
+        <label className="flex items-center gap-3 w-full bg-exam-surface border border-exam-border rounded-xl px-4 py-3 cursor-pointer hover:border-brand-purple/40 transition-colors group">
+          <div className={`relative w-10 h-6 rounded-full transition-colors ${useAiVision ? 'bg-brand-purple' : 'bg-exam-border'}`}>
+            <div className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow transition-all ${useAiVision ? 'left-5' : 'left-1'}`} />
+          </div>
+          <input
+            type="checkbox"
+            checked={useAiVision}
+            onChange={(e) => setUseAiVision(e.target.checked)}
+            className="sr-only"
+          />
+          <div className="flex-1">
+            <span className="text-sm font-medium text-exam-text">Use Gemini AI Vision</span>
+            <span className="text-xs text-exam-muted block">For crooked phone photos — default is <strong className="text-exam-text">100% offline</strong></span>
+          </div>
+        </label>
+
+        {/* Collapsible AI Settings */}
+        <div className="w-full">
+          <button
+            type="button"
+            onClick={() => setShowAiSettings((prev) => !prev)}
+            className="w-full flex items-center justify-between px-4 py-3 rounded-xl bg-exam-surface border border-exam-border hover:border-brand-purple/40 text-sm text-exam-muted transition-all"
+          >
+            <span className="flex items-center gap-2 font-medium">
+              <span>⚙️</span>
+              <span>AI Settings</span>
+              <span className="text-xs font-normal">(optional — for hints & AI vision)</span>
+            </span>
+            <span className="flex items-center gap-2">
               {state.settings.geminiApiKey && (
-                <p className="text-green-400 text-xs mt-2">✓ API key saved</p>
+                <span className="text-brand-teal text-xs font-medium">✓ Key saved</span>
               )}
-            </div>
+              <span className="text-exam-muted text-xs">{showAiSettings ? '▲' : '▼'}</span>
+            </span>
+          </button>
 
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-2">
-                Model Name
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  list="upload-model-suggestions"
-                  value={localModel}
-                  onChange={(e) => setLocalModel(e.target.value)}
-                  placeholder="gemini-3.8-flash"
-                  className="flex-1 bg-exam-card border border-exam-border rounded-lg px-4 py-2.5
-                             text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500
-                             text-sm font-mono"
-                />
-                <button
-                  onClick={() => updateSettings({ defaultModel: localModel.trim() || 'gemini-3.8-flash' })}
-                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg
-                             text-sm font-semibold transition-colors"
-                >
-                  Save
-                </button>
+          {showAiSettings && (
+            <div className="mt-2 bg-exam-surface rounded-2xl p-5 border border-exam-border space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-exam-muted mb-2">
+                  Gemini API Key <span className="text-exam-border text-xs">(optional)</span>
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={localKey}
+                    onChange={(e) => setLocalKey(e.target.value)}
+                    placeholder="AIzaSy..."
+                    className="flex-1 bg-exam-card border border-exam-border rounded-xl px-4 py-2.5 text-exam-text placeholder-exam-muted focus:outline-none focus:border-brand-purple text-sm font-mono transition-colors"
+                  />
+                  <button
+                    onClick={() => updateSettings({ geminiApiKey: localKey })}
+                    className="px-4 py-2.5 bg-brand-purple hover:bg-brand-purple-dark text-white rounded-xl text-sm font-semibold transition-colors"
+                  >
+                    Save
+                  </button>
+                </div>
+                {state.settings.geminiApiKey && (
+                  <p className="text-brand-teal text-xs mt-2">✓ API key saved</p>
+                )}
               </div>
-              <datalist id="upload-model-suggestions">
-                <option value="gemini-3.8-flash" />
-                <option value="gemini-2.0-flash" />
-                <option value="gemini-1.5-flash" />
-              </datalist>
-              <p className="text-slate-400 text-xs mt-1.5">
-                Active: <span className="font-mono text-indigo-400">{state.settings.defaultModel || 'gemini-3.8-flash'}</span>
-              </p>
-            </div>
 
-            <div>
-              <label className="block text-sm font-medium text-slate-300 mb-2">
-                Fallback Model <span className="text-slate-500 text-xs">(optional — used if primary model fails after retries)</span>
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  list="upload-fallback-model-suggestions"
-                  value={localFallbackModel}
-                  onChange={(e) => setLocalFallbackModel(e.target.value)}
-                  placeholder="gemini-2.0-flash"
-                  className="flex-1 bg-exam-card border border-exam-border rounded-lg px-4 py-2.5
-                             text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500
-                             text-sm font-mono"
-                />
-                <button
-                  onClick={() => updateSettings({ fallbackModel: localFallbackModel.trim() || 'gemini-2.0-flash' })}
-                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg
-                             text-sm font-semibold transition-colors"
-                >
-                  Save
-                </button>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-exam-muted mb-2">Model</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      list="upload-model-suggestions"
+                      value={localModel}
+                      onChange={(e) => setLocalModel(e.target.value)}
+                      className="flex-1 bg-exam-card border border-exam-border rounded-xl px-3 py-2.5 text-exam-text focus:outline-none focus:border-brand-purple text-xs font-mono transition-colors"
+                    />
+                    <button
+                      onClick={() => updateSettings({ defaultModel: localModel.trim() || 'gemini-3.8-flash' })}
+                      className="px-3 py-2.5 bg-brand-purple hover:bg-brand-purple-dark text-white rounded-xl text-xs font-semibold transition-colors"
+                    >
+                      Save
+                    </button>
+                  </div>
+                  <datalist id="upload-model-suggestions">
+                    <option value="gemini-3.8-flash" />
+                    <option value="gemini-2.0-flash" />
+                    <option value="gemini-1.5-flash" />
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-exam-muted mb-2">Fallback Model</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      list="upload-fallback-model-suggestions"
+                      value={localFallbackModel}
+                      onChange={(e) => setLocalFallbackModel(e.target.value)}
+                      className="flex-1 bg-exam-card border border-exam-border rounded-xl px-3 py-2.5 text-exam-text focus:outline-none focus:border-brand-purple text-xs font-mono transition-colors"
+                    />
+                    <button
+                      onClick={() => updateSettings({ fallbackModel: localFallbackModel.trim() || 'gemini-2.0-flash' })}
+                      className="px-3 py-2.5 bg-brand-purple hover:bg-brand-purple-dark text-white rounded-xl text-xs font-semibold transition-colors"
+                    >
+                      Save
+                    </button>
+                  </div>
+                  <datalist id="upload-fallback-model-suggestions">
+                    <option value="gemini-2.0-flash" />
+                    <option value="gemini-1.5-flash" />
+                    <option value="gemini-3.8-flash" />
+                  </datalist>
+                </div>
               </div>
-              <datalist id="upload-fallback-model-suggestions">
-                <option value="gemini-2.0-flash" />
-                <option value="gemini-1.5-flash" />
-                <option value="gemini-3.8-flash" />
-              </datalist>
-              <p className="text-slate-400 text-xs mt-1.5">
-                Active Fallback: <span className="font-mono text-indigo-400">{state.settings.fallbackModel || 'gemini-2.0-flash'}</span>
-              </p>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
 
-      {/* Features */}
-      <div className="grid grid-cols-3 gap-4 w-full max-w-lg text-center">
-        {[
-          { icon: '⚡', title: '100% Offline CBT', desc: 'Runs locally in browser. Zero hotspot drops.' },
-          { icon: '🧠', title: 'AI Layout + Local', desc: 'Slices digital PDFs, scans & phone photos.' },
-          { icon: '📊', title: 'Exact Tolerances', desc: 'Partial, range & numerical grading.' },
-        ].map((f) => (
-          <div key={f.title} className="bg-exam-surface rounded-xl p-4 border border-exam-border">
-            <div className="text-2xl mb-1">{f.icon}</div>
-            <div className="text-sm font-semibold text-slate-200">{f.title}</div>
-            <div className="text-xs text-slate-500 mt-0.5">{f.desc}</div>
-          </div>
-        ))}
+        {/* Feature Pills */}
+        <div className="flex flex-wrap justify-center gap-2">
+          {[
+            { icon: '⚡', label: 'Zero API calls for PDFs' },
+            { icon: '🔒', label: 'All data stays local' },
+            { icon: '🎯', label: 'JEE Advanced marking' },
+            { icon: '📐', label: '2-column auto-detect' },
+          ].map((f) => (
+            <div key={f.label} className="flex items-center gap-1.5 text-xs text-exam-muted bg-exam-surface border border-exam-border px-3 py-1.5 rounded-full">
+              <span>{f.icon}</span> {f.label}
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
