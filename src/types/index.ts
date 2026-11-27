@@ -43,6 +43,8 @@ export interface SubjectInfo {
   sections: SectionRule[];
 }
 
+export type PaperLibraryStatus = 'READY' | 'UPCOMING';
+
 export interface PaperMetadata {
   id: string; // uuid
   title: string;
@@ -53,6 +55,12 @@ export interface PaperMetadata {
   subjects: SubjectInfo[];
   constantsPageIndex?: number; // 0-based PDF page
   topicsCovered?: Record<string, string[]>; // subject -> topics
+  createdAt?: number; // Date.now() when added to database
+  scheduledFor?: string; // Optional YYYY-MM-DD date for upcoming papers
+  paperStatus?: PaperLibraryStatus; // 'READY' | 'UPCOMING'
+  sourceTag?: string; // e.g., 'NTA', 'PW', 'Allen', 'Starter Pack', 'Custom'
+  description?: string;
+  isStarter?: boolean;
 }
 
 // ----- Question Image Data -----
@@ -166,6 +174,7 @@ export interface TestResult {
 // ----- UI/App State -----
 export type AppView =
   | 'HOME'
+  | 'TESTS'
   | 'UPLOAD'
   | 'PROCESSING'
   | 'PRE_TEST_REVIEW'

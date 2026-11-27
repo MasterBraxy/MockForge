@@ -18,7 +18,7 @@ export default function ProcessingView() {
     { label: 'Done!', threshold: 100 },
   ];
 
-  const currentStep = steps.findLastIndex((s) => pct >= s.threshold);
+  const currentStep = steps.reduce((acc, s, i) => (pct >= s.threshold ? i : acc), -1);
 
   return (
     <div className="min-h-screen bg-exam-bg flex flex-col items-center justify-center gap-10 p-8">

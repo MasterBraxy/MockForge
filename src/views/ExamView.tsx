@@ -88,13 +88,13 @@ function OptionCard({
         className={`flex-shrink-0 w-8 h-8 rounded-full border-2 flex items-center justify-center
           text-sm font-bold transition-colors ${
             selected
-              ? 'border-indigo-400 bg-indigo-500 text-white'
-              : 'border-exam-border text-slate-400'
+              ? 'border-brand-purple-light bg-brand-purple text-white'
+              : 'border-exam-border text-exam-muted'
           }`}
       >
         {multi ? (selected ? '✓' : '') : letter}
       </div>
-      <span className={`font-semibold text-base ${selected ? 'text-indigo-300' : 'text-slate-300'}`}>
+      <span className={`font-semibold text-base ${selected ? 'text-brand-purple-light' : 'text-exam-text'}`}>
         Option {letter}
       </span>
     </div>

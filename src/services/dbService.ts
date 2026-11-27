@@ -123,13 +123,15 @@ export async function deletePaper(id: string): Promise<void> {
     tx.objectStore('paperPdfs').delete(id),
     tx.objectStore('solutionPdfs').delete(id),
   ]);
-  // delete question images by index
-  const imgStore = tx.objectStore('questionImages');
-  const idx = imgStore.index('byPaper');
-  let cursor = await idx.openCursor(id);
-  while (cursor) {
-    await cursor.delete();
-    cursor = await cursor.continue();
+  // delete question images, sessions, and results by index
+  for (const storeName of ['questionImages', 'sessions', 'results'] as const) {
+    const store = tx.objectStore(storeName);
+    const idx = store.index('byPaper');
+    let cursor = await idx.openCursor(id);
+    while (cursor) {
+      await cursor.delete();
+      cursor = await cursor.continue();
+    }
   }
   await tx.done;
 }
@@ -210,6 +212,11 @@ export async function getAllQuestionImages(
   return all.sort((a, b) => a.qNum - b.qNum);
 }
 
+export async function getQuestionCountByPaper(paperId: string): Promise<number> {
+  const db = await getDB();
+  return db.countFromIndex('questionImages', 'byPaper', paperId);
+}
+
 // ---- Constants Images ----
 export async function saveConstantsImage(paperId: string, blob: Blob): Promise<void> {
   const db = await getDB();
@@ -240,6 +247,25 @@ export async function getSessionByPaper(paperId: string): Promise<ExamSession | 
   return all.filter((s) => !s.submittedAt).sort((a, b) => b.startedAt - a.startedAt)[0];
 }
 
+export async function getAllSessions(): Promise<ExamSession[]> {
+  const db = await getDB();
+  return db.getAll('sessions');
+}
+
+export async function deleteActiveSessionsForPaper(paperId: string): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction('sessions', 'readwrite');
+  const idx = tx.store.index('byPaper');
+  let cursor = await idx.openCursor(paperId);
+  while (cursor) {
+    if (!cursor.value.submittedAt) {
+      await cursor.delete();
+    }
+    cursor = await cursor.continue();
+  }
+  await tx.done;
+}
+
 // ---- Results ----
 export async function saveResult(result: TestResult): Promise<void> {
   const db = await getDB();
@@ -254,6 +280,11 @@ export async function getResult(id: string): Promise<TestResult | undefined> {
 export async function getResultsByPaper(paperId: string): Promise<TestResult[]> {
   const db = await getDB();
   return db.getAllFromIndex('results', 'byPaper', paperId);
+}
+
+export async function getAllResults(): Promise<TestResult[]> {
+  const db = await getDB();
+  return db.getAll('results');
 }
 
 // ---- Answer Keys ----

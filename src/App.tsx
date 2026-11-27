@@ -5,7 +5,7 @@
 import React from 'react';
 import { AppProvider, useAppContext } from './context/AppContext';
 import HomeView from './views/HomeView';
-import UploadView from './views/UploadView';
+import TestsView from './views/TestsView';
 import ProcessingView from './views/ProcessingView';
 import PreTestReview from './views/PreTestReview';
 import ExamView from './views/ExamView';
@@ -16,14 +16,15 @@ function Router() {
   const { state } = useAppContext();
 
   switch (state.view) {
-    case 'HOME':           return <HomeView />;
-    case 'UPLOAD':         return <UploadView />;
-    case 'PROCESSING':     return <ProcessingView />;
-    case 'PRE_TEST_REVIEW': return <PreTestReview />;
-    case 'EXAM':           return <ExamView />;
+    case 'HOME':             return <HomeView />;
+    case 'TESTS':            return <TestsView />;
+    case 'UPLOAD':           return <HomeView />;
+    case 'PROCESSING':       return <ProcessingView />;
+    case 'PRE_TEST_REVIEW':  return <PreTestReview />;
+    case 'EXAM':             return <ExamView />;
     case 'ANSWER_KEY_INPUT': return <AnswerKeyInputView />;
-    case 'RESULTS':        return <ResultsView />;
-    default:               return <HomeView />;
+    case 'RESULTS':          return <ResultsView />;
+    default:                 return <HomeView />;
   }
 }
 

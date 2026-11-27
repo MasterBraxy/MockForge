@@ -25,10 +25,13 @@ import {
   getSettings,
   saveSettings,
 } from '../services/dbService';
+import { seedStarterPapersIfNeeded } from '../services/starterPapers';
 
 // ---- State Shape ----
 interface AppState {
   view: AppView;
+  scrollTarget: 'upload' | null;
+  papersVersion: number;
   settings: AppSettings;
   activePaper: PaperMetadata | null;
   activeSession: ExamSession | null;
@@ -45,6 +48,8 @@ const DEFAULT_SETTINGS: AppSettings = {
 
 const initialState: AppState = {
   view: 'HOME',
+  scrollTarget: null,
+  papersVersion: 0,
   settings: DEFAULT_SETTINGS,
   activePaper: null,
   activeSession: null,
@@ -53,7 +58,9 @@ const initialState: AppState = {
 
 // ---- Actions ----
 type Action =
-  | { type: 'SET_VIEW'; view: AppView }
+  | { type: 'SET_VIEW'; view: AppView; scrollTarget?: 'upload' | null }
+  | { type: 'CLEAR_SCROLL_TARGET' }
+  | { type: 'BUMP_PAPERS_VERSION' }
   | { type: 'SET_SETTINGS'; settings: Partial<AppSettings> }
   | { type: 'SET_PAPER'; paper: PaperMetadata }
   | { type: 'SET_SESSION'; session: ExamSession }
@@ -67,7 +74,20 @@ type Action =
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'SET_VIEW':
-      return { ...state, view: action.view };
+      return {
+        ...state,
+        view: action.view === 'UPLOAD' ? 'HOME' : action.view,
+        scrollTarget:
+          action.view === 'UPLOAD'
+            ? 'upload'
+            : action.scrollTarget ?? null,
+      };
+
+    case 'CLEAR_SCROLL_TARGET':
+      return { ...state, scrollTarget: null };
+
+    case 'BUMP_PAPERS_VERSION':
+      return { ...state, papersVersion: state.papersVersion + 1 };
 
     case 'SET_SETTINGS':
       return { ...state, settings: { ...state.settings, ...action.settings } };
@@ -139,6 +159,7 @@ interface AppContextValue {
   updateQuestion: (qState: QuestionState) => void;
   navigateToQuestion: (qNum: number) => void;
   updateSettings: (settings: Partial<AppSettings>) => void;
+  refreshPapers: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -148,8 +169,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const autoSaveRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Load settings from IndexedDB on mount
+  // Load settings & seed starter papers into IndexedDB on mount
   useEffect(() => {
+    seedStarterPapersIfNeeded()
+      .then((seeded) => {
+        if (seeded) dispatch({ type: 'BUMP_PAPERS_VERSION' });
+      })
+      .catch(console.error);
+
     getSettings().then((saved) => {
       if (saved) {
         // Auto-migrate any legacy gemini-2.5 stored in IndexedDB to gemini-3.8-flash
@@ -217,8 +244,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     saveSettings({ ...state.settings, ...settings }).catch(console.error);
   }, [state.settings]);
 
+  const refreshPapers = useCallback(() => {
+    dispatch({ type: 'BUMP_PAPERS_VERSION' });
+  }, []);
+
   return (
-    <AppContext.Provider value={{ state, dispatch, updateQuestion, navigateToQuestion, updateSettings }}>
+    <AppContext.Provider value={{ state, dispatch, updateQuestion, navigateToQuestion, updateSettings, refreshPapers }}>
       {children}
     </AppContext.Provider>
   );

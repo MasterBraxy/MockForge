@@ -13,6 +13,7 @@ import {
   getPaperPdf,
   saveQuestionImage,
   saveSolutionPdf,
+  savePaper,
 } from '../services/dbService';
 import {
   extractAnswerKeyFromSolutions,
@@ -27,7 +28,7 @@ import { PaperMetadata, SectionRule, SubjectInfo, QuestionType } from '../types'
 type Tab = 'scheme' | 'crops' | 'answerkey';
 
 export default function PreTestReview() {
-  const { state, dispatch } = useAppContext();
+  const { state, dispatch, refreshPapers } = useAppContext();
   const paper = state.activePaper!;
   const [tab, setTab] = useState<Tab>('scheme');
   const [questionImages, setQuestionImages] = useState<
@@ -52,11 +53,22 @@ export default function PreTestReview() {
   }, [paper.id]);
 
   const launchExam = async () => {
-    const session = createExamSession(editedPaper);
+    const savedMeta: PaperMetadata = { ...editedPaper, paperStatus: 'READY' };
+    await savePaper(savedMeta);
+    const session = createExamSession(savedMeta);
     await saveSession(session);
-    dispatch({ type: 'SET_PAPER', paper: editedPaper });
+    refreshPapers();
+    dispatch({ type: 'SET_PAPER', paper: savedMeta });
     dispatch({ type: 'SET_SESSION', session });
     dispatch({ type: 'SET_VIEW', view: 'EXAM' });
+  };
+
+  const saveToTestsLibrary = async () => {
+    const savedMeta: PaperMetadata = { ...editedPaper, paperStatus: 'READY' };
+    await savePaper(savedMeta);
+    refreshPapers();
+    dispatch({ type: 'SET_PAPER', paper: savedMeta });
+    dispatch({ type: 'SET_VIEW', view: 'TESTS' });
   };
 
   const handleCropUpdated = (qNum: number, newBlob: Blob) => {
@@ -73,27 +85,46 @@ export default function PreTestReview() {
   const flaggedCount = questionImages.filter((q) => q.isFlagged).length;
 
   return (
-    <div className="min-h-screen bg-exam-bg text-slate-200 flex flex-col">
+    <div className="min-h-screen bg-exam-bg text-exam-text flex flex-col">
       {/* Header */}
-      <div className="bg-exam-surface border-b border-exam-border px-6 py-4 flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-white">{editedPaper.title}</h1>
-          <p className="text-slate-400 text-sm">
-            {editedPaper.totalQuestions} questions · {editedPaper.durationMinutes} min ·{' '}
-            {editedPaper.examType.replace('_', ' ')}
-          </p>
+      <div className="bg-exam-surface border-b border-exam-border px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => dispatch({ type: 'SET_VIEW', view: 'TESTS' })}
+            className="px-3 py-2 rounded-xl bg-exam-card border border-exam-border text-xs font-semibold text-exam-muted hover:text-white hover:border-brand-purple/50 transition-colors flex-shrink-0"
+          >
+            ← Tests
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-bold text-white truncate">{editedPaper.title}</h1>
+            <p className="text-exam-muted text-xs sm:text-sm">
+              {editedPaper.totalQuestions} questions · {editedPaper.durationMinutes} min ·{' '}
+              {editedPaper.examType.replace('_', ' ')}
+            </p>
+          </div>
         </div>
-        <button
-          onClick={launchExam}
-          className="px-8 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold
-                     rounded-xl transition-colors text-lg shadow-lg shadow-indigo-900/40"
-        >
-          🚀 Launch Exam
-        </button>
+        <div className="flex items-center gap-2.5 flex-shrink-0">
+          <button
+            type="button"
+            onClick={saveToTestsLibrary}
+            className="px-4 py-2.5 rounded-xl bg-exam-card border border-brand-teal/40 text-brand-teal hover:bg-brand-teal/10 font-semibold text-sm transition-all"
+          >
+            💾 Save to Tests DB
+          </button>
+          <button
+            type="button"
+            onClick={launchExam}
+            className="px-6 py-2.5 bg-gradient-purple hover:brightness-110 text-white font-bold
+                       rounded-xl transition-all text-sm sm:text-base shadow-glow-purple"
+          >
+            🚀 Launch Exam
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}
-      <div className="bg-exam-surface border-b border-exam-border px-6">
+      <div className="bg-exam-surface border-b border-exam-border px-4 sm:px-6">
         <div className="flex gap-1">
           {(['scheme', 'crops', 'answerkey'] as Tab[]).map((t) => (
             <button
@@ -101,8 +132,8 @@ export default function PreTestReview() {
               onClick={() => setTab(t)}
               className={`px-5 py-3 text-sm font-semibold capitalize border-b-2 transition-colors ${
                 tab === t
-                  ? 'border-indigo-500 text-indigo-400'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
+                  ? 'border-brand-purple text-brand-purple-light'
+                  : 'border-transparent text-exam-muted hover:text-exam-text'
               }`}
             >
               {t === 'scheme' ? '📋 Marking Scheme' : t === 'crops' ? '🖼 Question Crops' : '🔑 Answer Key'}

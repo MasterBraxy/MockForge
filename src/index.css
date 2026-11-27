@@ -6,8 +6,8 @@
 
 :root {
   --scrollbar-width: 6px;
-  --scrollbar-track: #1a1a24;
-  --scrollbar-thumb: #3f3f5a;
+  --scrollbar-track: #121826;
+  --scrollbar-thumb: #2d3852;
 }
 
 * {
@@ -33,8 +33,8 @@ body {
 }
 
 .dark body {
-  background-color: #0f0f13;
-  color: #e2e8f0;
+  background-color: #0D1117;
+  color: #F8FAFC;
 }
 
 /* Question image card — crisp rendering */
@@ -46,27 +46,27 @@ body {
 
 /* Virtual keypad buttons */
 .keypad-btn {
-  @apply flex items-center justify-center rounded-lg font-mono text-lg font-semibold
-         bg-exam-card border border-exam-border text-slate-200
-         hover:bg-indigo-600 hover:border-indigo-500 active:scale-95
+  @apply flex items-center justify-center rounded-xl font-mono text-lg font-semibold
+         bg-exam-card border border-exam-border text-exam-text
+         hover:bg-brand-purple hover:border-brand-purple active:scale-95
          transition-all duration-100 cursor-pointer select-none;
   min-height: 48px;
 }
 
 /* Status palette dots */
 .palette-dot {
-  @apply w-9 h-9 rounded-md flex items-center justify-center text-xs font-bold
+  @apply w-9 h-9 rounded-lg flex items-center justify-center text-xs font-bold
          cursor-pointer transition-all duration-100 hover:scale-105 select-none;
 }
 
 /* Option card */
 .option-card {
   @apply flex items-start gap-3 p-4 rounded-xl border-2 cursor-pointer
-         transition-all duration-150 hover:border-indigo-400;
+         transition-all duration-150 hover:border-brand-purple;
 }
 
 .option-card.selected {
-  @apply border-indigo-500 bg-indigo-500/10;
+  @apply border-brand-purple bg-brand-purple/15;
 }
 
 /* Countdown timer urgency */
@@ -75,15 +75,15 @@ body {
 
 /* Full-screen overlay */
 .modal-overlay {
-  @apply fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center;
+  @apply fixed inset-0 bg-brand-navy/80 backdrop-blur-sm z-50 flex items-center justify-center;
 }
 
-/* Form utilities (used in PreTestReview & HomeView) */
+/* Form utilities (used in PreTestReview, TestsView & modals) */
 .input {
-  @apply w-full bg-exam-card border border-exam-border rounded-lg px-3 py-2.5
-         text-slate-200 text-sm focus:outline-none focus:border-indigo-500 transition-colors;
+  @apply w-full bg-exam-card border border-exam-border rounded-xl px-3.5 py-2.5
+         text-exam-text text-sm focus:outline-none focus:border-brand-purple transition-colors;
 }
 
 .label {
-  @apply block text-sm font-medium text-slate-300 mb-1.5;
+  @apply block text-xs font-semibold uppercase tracking-wide text-exam-muted mb-1.5;
 }

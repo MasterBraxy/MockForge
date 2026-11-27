@@ -157,8 +157,8 @@ export default function AnswerKeyInputView() {
             onClick={() => setMethod(m)}
             className={`px-5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
               method === m
-                ? 'bg-indigo-600 text-white'
-                : 'bg-exam-surface border border-exam-border text-slate-400 hover:text-slate-200'
+                ? 'bg-brand-purple text-white shadow-glow-purple'
+                : 'bg-exam-surface border border-exam-border text-exam-muted hover:text-exam-text'
             }`}
           >
             {m === 'paste' ? '📋 Paste Text' : m === 'manual' ? '✏️ Manual Entry' : '📤 Upload File'}
