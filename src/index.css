@@ -78,6 +78,15 @@ body {
   @apply fixed inset-0 bg-brand-navy/80 backdrop-blur-sm z-50 flex items-center justify-center;
 }
 
+/* Official NTA / JEE CBT Palette Shapes */
+.nta-pentagon-up {
+  clip-path: polygon(50% 0%, 100% 30%, 84% 100%, 16% 100%, 0% 30%);
+}
+
+.nta-pentagon-down {
+  clip-path: polygon(0% 0%, 100% 0%, 100% 70%, 50% 100%, 0% 70%);
+}
+
 /* Form utilities (used in PreTestReview, TestsView & modals) */
 .input {
   @apply w-full bg-exam-card border border-exam-border rounded-xl px-3.5 py-2.5

@@ -99,7 +99,7 @@ export default function HomeView() {
             </h1>
 
             <p className="text-exam-muted text-base sm:text-lg leading-relaxed max-w-xl mx-auto lg:mx-0">
-              Turn any JEE / coaching PDF into a crisp NTA-grade computer-based test in seconds, or pick an unattempted paper straight from your saved Test Database and start immediately.
+              Turn any JEE / coaching PDF into a crisp exam-grade computer-based test in seconds, or pick an unattempted paper straight from your saved Test Database and start immediately.
             </p>
 
             {/* 2 Requested CTA Buttons */}
@@ -344,7 +344,7 @@ export default function HomeView() {
                 </svg>
               ),
               accent: 'brand-teal',
-              title: 'Authentic NTA CBT Interface',
+              title: 'Authentic JEE CBT Interface',
               desc: 'Question palette status dots, subject switchers, pause/resume timer, zoom-pan viewer, Constants modal & virtual numerical keypad.',
             },
             {
