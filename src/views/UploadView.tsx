@@ -17,6 +17,7 @@ export default function UploadView() {
   const { state, dispatch, updateSettings } = useAppContext();
   const [isDragging, setIsDragging] = useState(false);
   const [useAiVision, setUseAiVision] = useState(false);
+  const [showAiSettings, setShowAiSettings] = useState(false);
   const [localKey, setLocalKey] = useState(state.settings.geminiApiKey);
   const [localModel, setLocalModel] = useState(state.settings.defaultModel || 'gemini-3.8-flash');
   const [localFallbackModel, setLocalFallbackModel] = useState(state.settings.fallbackModel || 'gemini-2.0-flash');
@@ -123,110 +124,14 @@ export default function UploadView() {
   );
 
   return (
-    <div className="min-h-screen bg-exam-bg flex flex-col items-center justify-center p-6 gap-8">
+    <div className="min-h-screen bg-exam-bg flex flex-col items-center justify-center p-6 gap-6">
       {/* Header */}
       <div className="text-center">
         <h1 className="text-4xl font-bold text-white mb-2">MockForge</h1>
         <p className="text-slate-400 text-lg">Upload any JEE / coaching question paper PDF to begin</p>
       </div>
 
-      {/* API Key & Model Configuration */}
-      <div className="w-full max-w-lg bg-exam-surface rounded-2xl p-6 border border-exam-border space-y-4">
-        <div>
-          <label className="block text-sm font-medium text-slate-300 mb-2">
-            Gemini API Key <span className="text-slate-500 text-xs">(optional — for automatic marking scheme extraction)</span>
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="password"
-              value={localKey}
-              onChange={(e) => setLocalKey(e.target.value)}
-              placeholder="AIzaSy..."
-              className="flex-1 bg-exam-card border border-exam-border rounded-lg px-4 py-2.5
-                         text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500
-                         text-sm font-mono"
-            />
-            <button
-              onClick={() => updateSettings({ geminiApiKey: localKey })}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg
-                         text-sm font-semibold transition-colors"
-            >
-              Save
-            </button>
-          </div>
-          {state.settings.geminiApiKey && (
-            <p className="text-green-400 text-xs mt-2">✓ API key saved</p>
-          )}
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-slate-300 mb-2">
-            Model Name
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              list="upload-model-suggestions"
-              value={localModel}
-              onChange={(e) => setLocalModel(e.target.value)}
-              placeholder="gemini-3.8-flash"
-              className="flex-1 bg-exam-card border border-exam-border rounded-lg px-4 py-2.5
-                         text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500
-                         text-sm font-mono"
-            />
-            <button
-              onClick={() => updateSettings({ defaultModel: localModel.trim() || 'gemini-3.8-flash' })}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg
-                         text-sm font-semibold transition-colors"
-            >
-              Save
-            </button>
-          </div>
-          <datalist id="upload-model-suggestions">
-            <option value="gemini-3.8-flash" />
-            <option value="gemini-2.0-flash" />
-            <option value="gemini-1.5-flash" />
-          </datalist>
-          <p className="text-slate-400 text-xs mt-1.5">
-            Active: <span className="font-mono text-indigo-400">{state.settings.defaultModel || 'gemini-3.8-flash'}</span>
-          </p>
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-slate-300 mb-2">
-            Fallback Model <span className="text-slate-500 text-xs">(optional — used if primary model fails after retries)</span>
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              list="upload-fallback-model-suggestions"
-              value={localFallbackModel}
-              onChange={(e) => setLocalFallbackModel(e.target.value)}
-              placeholder="gemini-2.0-flash"
-              className="flex-1 bg-exam-card border border-exam-border rounded-lg px-4 py-2.5
-                         text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500
-                         text-sm font-mono"
-            />
-            <button
-              onClick={() => updateSettings({ fallbackModel: localFallbackModel.trim() || 'gemini-2.0-flash' })}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg
-                         text-sm font-semibold transition-colors"
-            >
-              Save
-            </button>
-          </div>
-          <datalist id="upload-fallback-model-suggestions">
-            <option value="gemini-2.0-flash" />
-            <option value="gemini-1.5-flash" />
-            <option value="gemini-3.8-flash" />
-          </datalist>
-          <p className="text-slate-400 text-xs mt-1.5">
-            Active Fallback: <span className="font-mono text-indigo-400">{state.settings.fallbackModel || 'gemini-2.0-flash'}</span>
-          </p>
-        </div>
-      </div>
-
-      {/* Drop Zone */}
+      {/* Drop Zone (Primary Action) */}
       <div
         className={`w-full max-w-lg border-2 border-dashed rounded-2xl p-12 text-center cursor-pointer
           transition-all duration-200 ${
@@ -268,6 +173,123 @@ export default function UploadView() {
           Use Gemini AI Vision for crooked phone photos (optional — default is <strong className="text-slate-200">100% offline local slicing</strong>)
         </span>
       </label>
+
+      {/* Collapsible Optional AI Settings */}
+      <div className="w-full max-w-lg">
+        <button
+          type="button"
+          onClick={() => setShowAiSettings((prev) => !prev)}
+          className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl bg-exam-surface border border-exam-border hover:border-indigo-500/50 text-xs text-slate-300 transition-colors"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <span>⚙️</span>
+            <span>AI Settings (Optional — for Hints &amp; Phone Photos)</span>
+          </span>
+          <span className="flex items-center gap-2">
+            {state.settings.geminiApiKey && (
+              <span className="text-emerald-400 font-medium">✓ Key saved</span>
+            )}
+            <span className="text-slate-500">{showAiSettings ? '▲' : '▼'}</span>
+          </span>
+        </button>
+
+        {showAiSettings && (
+          <div className="mt-2 bg-exam-surface rounded-2xl p-6 border border-exam-border space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-2">
+                Gemini API Key <span className="text-slate-500 text-xs">(optional — for hints &amp; phone photo AI vision)</span>
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={localKey}
+                  onChange={(e) => setLocalKey(e.target.value)}
+                  placeholder="AIzaSy..."
+                  className="flex-1 bg-exam-card border border-exam-border rounded-lg px-4 py-2.5
+                             text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500
+                             text-sm font-mono"
+                />
+                <button
+                  onClick={() => updateSettings({ geminiApiKey: localKey })}
+                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg
+                             text-sm font-semibold transition-colors"
+                >
+                  Save
+                </button>
+              </div>
+              {state.settings.geminiApiKey && (
+                <p className="text-green-400 text-xs mt-2">✓ API key saved</p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-2">
+                Model Name
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  list="upload-model-suggestions"
+                  value={localModel}
+                  onChange={(e) => setLocalModel(e.target.value)}
+                  placeholder="gemini-3.8-flash"
+                  className="flex-1 bg-exam-card border border-exam-border rounded-lg px-4 py-2.5
+                             text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500
+                             text-sm font-mono"
+                />
+                <button
+                  onClick={() => updateSettings({ defaultModel: localModel.trim() || 'gemini-3.8-flash' })}
+                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg
+                             text-sm font-semibold transition-colors"
+                >
+                  Save
+                </button>
+              </div>
+              <datalist id="upload-model-suggestions">
+                <option value="gemini-3.8-flash" />
+                <option value="gemini-2.0-flash" />
+                <option value="gemini-1.5-flash" />
+              </datalist>
+              <p className="text-slate-400 text-xs mt-1.5">
+                Active: <span className="font-mono text-indigo-400">{state.settings.defaultModel || 'gemini-3.8-flash'}</span>
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-2">
+                Fallback Model <span className="text-slate-500 text-xs">(optional — used if primary model fails after retries)</span>
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  list="upload-fallback-model-suggestions"
+                  value={localFallbackModel}
+                  onChange={(e) => setLocalFallbackModel(e.target.value)}
+                  placeholder="gemini-2.0-flash"
+                  className="flex-1 bg-exam-card border border-exam-border rounded-lg px-4 py-2.5
+                             text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500
+                             text-sm font-mono"
+                />
+                <button
+                  onClick={() => updateSettings({ fallbackModel: localFallbackModel.trim() || 'gemini-2.0-flash' })}
+                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg
+                             text-sm font-semibold transition-colors"
+                >
+                  Save
+                </button>
+              </div>
+              <datalist id="upload-fallback-model-suggestions">
+                <option value="gemini-2.0-flash" />
+                <option value="gemini-1.5-flash" />
+                <option value="gemini-3.8-flash" />
+              </datalist>
+              <p className="text-slate-400 text-xs mt-1.5">
+                Active Fallback: <span className="font-mono text-indigo-400">{state.settings.fallbackModel || 'gemini-2.0-flash'}</span>
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Features */}
       <div className="grid grid-cols-3 gap-4 w-full max-w-lg text-center">
