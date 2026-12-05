@@ -93,8 +93,11 @@ export function snapToNearestWhiteGap(
   const ctx = canvas.getContext('2d');
   if (!ctx) return approxY;
 
-  const x1 = Math.max(0, colBounds[0] + 6);
-  const x2 = Math.min(canvas.width, colBounds[1] - 6);
+  const colW = colBounds[1] - colBounds[0];
+  // Inset horizontally by ~4.5% (min 14px) so outer page/frame borders do not block white-gap detection
+  const inset = Math.max(14, Math.min(48, Math.round(colW * 0.045)));
+  const x1 = Math.max(0, colBounds[0] + inset);
+  const x2 = Math.min(canvas.width, colBounds[1] - inset);
   const w = x2 - x1;
   if (w <= 10) return approxY;
 
@@ -118,7 +121,7 @@ export function snapToNearestWhiteGap(
           dark++;
         }
       }
-      if (sampled > 0 && dark / sampled < 0.005) {
+      if (sampled > 0 && dark / sampled < 0.01) {
         const candidateY = yStart + row;
         const dist = Math.abs(candidateY - approxY);
         if (dist < bestDist) {

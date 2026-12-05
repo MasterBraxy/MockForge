@@ -20,7 +20,7 @@ import {
   parseAnswerKeyText,
   DEFAULT_MODEL,
 } from '../services/geminiService';
-import { cropBoxesFromPageCanvas } from '../services/pdfSlicer';
+import { cropBoxesFromPageCanvas, recoverMissingQuestionsWithAi } from '../services/pdfSlicer';
 import { MARKING_PRESETS } from '../services/localPaperParser';
 import { parseLocalAnswerKeyPdf } from '../services/localAnswerKeyParser';
 import { PaperMetadata, SectionRule, SubjectInfo, QuestionType } from '../types';
@@ -28,7 +28,7 @@ import { PaperMetadata, SectionRule, SubjectInfo, QuestionType } from '../types'
 type Tab = 'scheme' | 'crops' | 'answerkey';
 
 export default function PreTestReview() {
-  const { state, dispatch, refreshPapers } = useAppContext();
+  const { state, dispatch, refreshPapers, updateSettings } = useAppContext();
   const paper = state.activePaper!;
   const [tab, setTab] = useState<Tab>('scheme');
   const [questionImages, setQuestionImages] = useState<
@@ -37,6 +37,11 @@ export default function PreTestReview() {
   const [editedPaper, setEditedPaper] = useState<PaperMetadata>(paper);
   const [filterFlagged, setFilterFlagged] = useState(false);
   const [recropQNum, setRecropQNum] = useState<number | null>(null);
+  const [aiFixing, setAiFixing] = useState(false);
+  const [aiFixStatus, setAiFixStatus] = useState('');
+  const [showAiKeyModal, setShowAiKeyModal] = useState(false);
+  const [tempApiKey, setTempApiKey] = useState(state.settings.geminiApiKey);
+  const [pendingAiTargets, setPendingAiTargets] = useState<number[]>([]);
 
   useEffect(() => {
     getAllQuestionImages(paper.id).then((imgs) => {
@@ -73,9 +78,70 @@ export default function PreTestReview() {
 
   const handleCropUpdated = (qNum: number, newBlob: Blob) => {
     const newUrl = URL.createObjectURL(newBlob);
-    setQuestionImages((prev) =>
-      prev.map((q) => (q.qNum === qNum ? { ...q, url: newUrl, isFlagged: false } : q))
-    );
+    setQuestionImages((prev) => {
+      const exists = prev.some((q) => q.qNum === qNum);
+      if (exists) {
+        return prev.map((q) => (q.qNum === qNum ? { ...q, url: newUrl, isFlagged: false } : q));
+      }
+      return [
+        ...prev,
+        { qNum, url: newUrl, aspectRatio: 1.0, isFlagged: false, sourcePages: [0] },
+      ].sort((a, b) => a.qNum - b.qNum);
+    });
+  };
+
+  const runTargetedAiFix = async (targetQNums: number[], overrideKey?: string) => {
+    const keyToUse = (overrideKey ?? state.settings.geminiApiKey).trim();
+    if (!keyToUse) {
+      setPendingAiTargets(targetQNums);
+      setTempApiKey(state.settings.geminiApiKey);
+      setShowAiKeyModal(true);
+      return;
+    }
+
+    setAiFixing(true);
+    setAiFixStatus(`Preparing AI recovery for ${targetQNums.length} question(s)…`);
+    try {
+      const res = await recoverMissingQuestionsWithAi(
+        editedPaper,
+        targetQNums,
+        questionImages.map((q) => ({ qNum: q.qNum, sourcePages: q.sourcePages })),
+        {
+          apiKey: keyToUse,
+          model: state.settings.defaultModel,
+          fallbackModel: state.settings.fallbackModel,
+          onStatus: (msg) => setAiFixStatus(msg),
+        }
+      );
+
+      if (res.recoveredSlices.length > 0) {
+        setQuestionImages((prev) => {
+          const map = new Map(prev.map((item) => [item.qNum, item]));
+          for (const sl of res.recoveredSlices) {
+            map.set(sl.qNum, {
+              qNum: sl.qNum,
+              url: URL.createObjectURL(sl.imageBlob),
+              aspectRatio: sl.aspectRatio,
+              isFlagged: false,
+              sourcePages: sl.sourcePages,
+            });
+          }
+          return Array.from(map.values()).sort((a, b) => a.qNum - b.qNum);
+        });
+        setAiFixStatus(
+          `✓ Recovered ${res.recoveredSlices.length}/${targetQNums.length} questions by scanning only ${res.scannedPagesCount} page(s)!`
+        );
+      } else {
+        setAiFixStatus(
+          `Scanned ${res.scannedPagesCount} page(s) — could not auto-match Q${targetQNums.join(', ')}. Use manual Re-Crop.`
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setAiFixStatus(`⚠ AI recovery failed: ${msg}`);
+    } finally {
+      setAiFixing(false);
+    }
   };
 
   const displayedImages = filterFlagged
@@ -156,6 +222,9 @@ export default function PreTestReview() {
             onToggleFilter={() => setFilterFlagged((f) => !f)}
             paper={editedPaper}
             onRecrop={(qNum) => setRecropQNum(qNum)}
+            onAiFixTargets={(targets) => runTargetedAiFix(targets)}
+            aiFixing={aiFixing}
+            aiFixStatus={aiFixStatus}
           />
         )}
         {tab === 'answerkey' && (
@@ -167,6 +236,54 @@ export default function PreTestReview() {
           />
         )}
       </div>
+
+      {/* Inline AI Key Prompt Modal for Targeted Fix */}
+      {showAiKeyModal && (
+        <div className="modal-overlay p-4" onClick={() => setShowAiKeyModal(false)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!tempApiKey.trim()) return;
+              updateSettings({ geminiApiKey: tempApiKey.trim() });
+              setShowAiKeyModal(false);
+              runTargetedAiFix(pendingAiTargets, tempApiKey.trim());
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-exam-surface border border-exam-border rounded-2xl w-full max-w-md p-6 space-y-4 shadow-card-hover"
+          >
+            <div>
+              <h3 className="text-lg font-bold text-white">✨ Auto-Fix Missing Crops with AI</h3>
+              <p className="text-xs text-exam-muted mt-1 leading-relaxed">
+                Enter your Gemini API key once. MockForge will send <strong>only the specific missing page(s)</strong> (not the whole PDF) to recover Q{pendingAiTargets.join(', ')}.
+              </p>
+            </div>
+            <input
+              type="password"
+              required
+              autoFocus
+              value={tempApiKey}
+              onChange={(e) => setTempApiKey(e.target.value)}
+              placeholder="AIzaSy..."
+              className="w-full bg-exam-card border border-exam-border rounded-xl px-4 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-brand-purple"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAiKeyModal(false)}
+                className="px-4 py-2 rounded-xl border border-exam-border text-sm text-exam-muted hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl bg-gradient-purple text-white text-sm font-bold shadow-glow-purple"
+              >
+                Save Key &amp; Fix Now
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Re-Cropper Modal */}
       {recropQNum !== null && (
@@ -404,6 +521,9 @@ function CropInspector({
   onToggleFilter,
   paper,
   onRecrop,
+  onAiFixTargets,
+  aiFixing,
+  aiFixStatus,
 }: {
   images: Array<{ qNum: number; url: string; aspectRatio: number; isFlagged: boolean }>;
   allCount: number;
@@ -412,6 +532,9 @@ function CropInspector({
   onToggleFilter: () => void;
   paper: PaperMetadata;
   onRecrop: (qNum: number) => void;
+  onAiFixTargets: (qNums: number[]) => void;
+  aiFixing: boolean;
+  aiFixStatus: string;
 }) {
   const imageMap = new Map(images.map((img) => [img.qNum, img]));
   const totalQ = Math.max(paper.totalQuestions || 0, ...images.map((i) => i.qNum));
@@ -421,6 +544,8 @@ function CropInspector({
       missingQNums.push(q);
     }
   }
+  const flaggedQNums = images.filter((i) => i.isFlagged).map((i) => i.qNum);
+  const repairTargets = Array.from(new Set([...missingQNums, ...flaggedQNums])).sort((a, b) => a - b);
 
   const slots = filterFlagged
     ? images.map((img) => ({ qNum: img.qNum, img }))
@@ -431,7 +556,7 @@ function CropInspector({
 
   return (
     <div>
-      <div className="flex items-center gap-4 mb-6 flex-wrap">
+      <div className="flex items-center gap-3 mb-4 flex-wrap">
         <span className="text-slate-300 font-semibold">
           {allCount} / {totalQ} questions sliced
         </span>
@@ -452,7 +577,29 @@ function CropInspector({
             ⚠ {flaggedCount} Flagged / Unusual — {filterFlagged ? 'Show All' : 'View Only'}
           </button>
         )}
+        {repairTargets.length > 0 && (
+          <button
+            type="button"
+            disabled={aiFixing}
+            onClick={() => onAiFixTargets(repairTargets)}
+            className="ml-auto px-4 py-2 rounded-xl bg-gradient-purple hover:brightness-110 disabled:opacity-50 text-white text-xs sm:text-sm font-bold shadow-glow-purple transition-all flex items-center gap-1.5"
+            title="Uses Gemini Vision ONLY on pages containing missing/flagged questions"
+          >
+            <span>✨</span>
+            <span>
+              {aiFixing
+                ? 'Scanning Missing Pages…'
+                : `Auto-Fix ${missingQNums.length > 0 ? `${missingQNums.length} Missing` : `${flaggedCount} Flagged`} with AI`}
+            </span>
+          </button>
+        )}
       </div>
+
+      {aiFixStatus && (
+        <div className="mb-5 px-4 py-2.5 rounded-xl bg-brand-purple/15 border border-brand-purple/40 text-xs sm:text-sm text-brand-purple-light font-medium">
+          {aiFixStatus}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5">
         {slots.map(({ qNum, img }) => {
