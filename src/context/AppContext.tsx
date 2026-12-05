@@ -43,7 +43,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: 'DARK',
   invertQuestionImage: false,
   defaultModel: 'gemini-3.8-flash',
-  fallbackModel: 'gemini-2.0-flash',
+  fallbackModel: '',
 };
 
 const initialState: AppState = {
@@ -179,14 +179,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     getSettings().then((saved) => {
       if (saved) {
-        // Auto-migrate any legacy gemini-2.5 stored in IndexedDB to gemini-3.8-flash
+        // Auto-migrate deprecated Gemini models (1.5 / 2.0 / 2.5) stored in IndexedDB
         let settingsChanged = false;
-        if (!saved.defaultModel || saved.defaultModel.includes('gemini-2.5')) {
+        const isDeprecated = (m?: string) =>
+          Boolean(m && (m.includes('gemini-2.5') || m.includes('gemini-2.0') || m.includes('gemini-1.5')));
+        if (!saved.defaultModel || isDeprecated(saved.defaultModel)) {
           saved.defaultModel = 'gemini-3.8-flash';
           settingsChanged = true;
         }
-        if (!saved.fallbackModel || saved.fallbackModel.includes('gemini-2.5')) {
-          saved.fallbackModel = 'gemini-2.0-flash';
+        if (isDeprecated(saved.fallbackModel)) {
+          saved.fallbackModel = '';
           settingsChanged = true;
         }
         if (settingsChanged) {

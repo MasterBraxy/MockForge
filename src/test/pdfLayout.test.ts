@@ -5,11 +5,19 @@
 import { describe, it, expect } from 'vitest';
 import {
   AnchorCandidate,
+  detectContentBottomY,
   detectTwoColumnFromTextItems,
+  isInstructionOrFrontMatterPage,
+  isSectionOrSubjectHeaderLine,
   matchQuestionAnchorText,
   selectConsistentQuestionAnchors,
   TextItemBox,
 } from '../services/pdfLayoutAlgorithms';
+import {
+  normalizeAnswerToken,
+  parseAnswerKeyItems,
+  RawAnswerPdfItem,
+} from '../services/localAnswerKeyParser';
 
 function makeCandidate(
   localQ: number,
@@ -89,6 +97,39 @@ describe('detectTwoColumnFromTextItems', () => {
     expect(res.gutterX).toBeGreaterThanOrEqual(610);
     expect(res.gutterX).toBeLessThanOrEqual(700);
   });
+
+  it('does NOT split a 1-column Matching List (List-I | List-II) page in half (Q31/Q32)', () => {
+    const pageW = 1480;
+    const items: TextItemBox[] = [
+      // Q31 prompt crossing center from left margin
+      { x: 140, baselineY: 160, width: 1180, height: 18, str: '31. Match each sample in List-I with the parameter in List-II.' },
+      // List-I / List-II table rows straddling x=740
+      { x: 350, baselineY: 220, width: 90, height: 18, str: 'List-I' },
+      { x: 960, baselineY: 220, width: 100, height: 18, str: 'List-II' },
+      { x: 200, baselineY: 270, width: 420, height: 18, str: 'I   Oxygen atoms in 18.0 g H2O' },
+      { x: 780, baselineY: 270, width: 320, height: 18, str: 'P   6.022 x 10^23' },
+      { x: 200, baselineY: 320, width: 420, height: 18, str: 'II  Hydrogen atoms in 4.48 L H2' },
+      { x: 780, baselineY: 320, width: 320, height: 18, str: 'Q   2.408 x 10^23' },
+      { x: 200, baselineY: 370, width: 420, height: 18, str: 'III Chloride ions in 0.100 mol CaCl2' },
+      { x: 780, baselineY: 370, width: 320, height: 18, str: 'R   1.204 x 10^23' },
+      { x: 200, baselineY: 420, width: 420, height: 18, str: 'IV  Total atoms in 8.50 g NH3' },
+      { x: 780, baselineY: 420, width: 320, height: 18, str: 'S   3.011 x 10^23' },
+      // Left-aligned options (A)-(D)
+      { x: 200, baselineY: 480, width: 300, height: 18, str: '(A) I-Q; II-R; III-T; IV-S' },
+      { x: 200, baselineY: 510, width: 300, height: 18, str: '(B) I-R; II-P; III-Q; IV-S' },
+      // Q32 prompt + second List-I / List-II table
+      { x: 140, baselineY: 600, width: 1120, height: 18, str: '32. Match each pair of elements in List-I with properties in List-II.' },
+      { x: 350, baselineY: 660, width: 90, height: 18, str: 'List-I' },
+      { x: 960, baselineY: 660, width: 100, height: 18, str: 'List-II' },
+      { x: 200, baselineY: 710, width: 380, height: 18, str: 'I   (B, Si)' },
+      { x: 780, baselineY: 710, width: 300, height: 18, str: 'P   Diagonal relation' },
+      { x: 200, baselineY: 760, width: 380, height: 18, str: 'II  (Be, Al)' },
+      { x: 780, baselineY: 760, width: 300, height: 18, str: 'Q   Amphoteric' },
+    ];
+
+    const res = detectTwoColumnFromTextItems(items, pageW, 740);
+    expect(res.isTwoColumn).toBe(false);
+  });
 });
 
 describe('matchQuestionAnchorText', () => {
@@ -144,6 +185,105 @@ describe('selectConsistentQuestionAnchors', () => {
     expect(selected.map((s) => s.qNum)).toEqual([
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
       11, 12, 13, 14, 15, 16,
+    ]);
+  });
+});
+
+describe('isSectionOrSubjectHeaderLine', () => {
+  it('identifies section headers without false-matching questions or options', () => {
+    expect(isSectionOrSubjectHeaderLine('SECTION-2')).toBe(true);
+    expect(isSectionOrSubjectHeaderLine('One or More Than One Correct Type Questions')).toBe(true);
+    expect(isSectionOrSubjectHeaderLine('Numerical Value Type Questions')).toBe(true);
+    expect(isSectionOrSubjectHeaderLine('PART-II : CHEMISTRY')).toBe(true);
+
+    expect(isSectionOrSubjectHeaderLine('(D) 9.8%')).toBe(false);
+    expect(isSectionOrSubjectHeaderLine('23. An 80% pure Na2CO3 sample')).toBe(false);
+    expect(isSectionOrSubjectHeaderLine('One or more spheres roll without slipping')).toBe(false);
+  });
+});
+
+describe('detectContentBottomY', () => {
+  it('preserves option (D) reaching 94.2% when no footer exists below it', () => {
+    const H = 2100;
+    const items: TextItemBox[] = [
+      { x: 180, baselineY: Math.round(H * 0.942), width: 120, height: 18, str: '(D) 9.8%' },
+    ];
+    const bottomY = detectContentBottomY(items, H);
+    expect(bottomY).toBeGreaterThan(Math.round(H * 0.945));
+  });
+
+  it('stops cleanly above a real Page footer at 96%', () => {
+    const H = 2100;
+    const items: TextItemBox[] = [
+      { x: 180, baselineY: Math.round(H * 0.938), width: 120, height: 18, str: '(D) 9.8%' },
+      { x: 700, baselineY: Math.round(H * 0.962), width: 80, height: 16, str: 'Page 2' },
+    ];
+    const bottomY = detectContentBottomY(items, H);
+    expect(bottomY).toBeGreaterThan(Math.round(H * 0.938));
+    expect(bottomY).toBeLessThan(Math.round(H * 0.962));
+  });
+});
+
+describe('isInstructionOrFrontMatterPage', () => {
+  it('never discards an optionless Numerical Section-3 question page containing Full/Zero Marks boxes', () => {
+    const numericalPageText = `
+      SECTION-3
+      Numerical Value Type Questions
+      Maximum Marks: 24
+      Full Marks: +4 If ONLY the correct numerical value is entered.
+      Zero Marks: 0 In all other cases.
+      8. A block of mass 2 kg moves with Planck constant h...
+      9. Find the current in the circuit in Amperes.
+      10. Calculate the Boltzmann factor ratio.
+    `;
+    expect(isInstructionOrFrontMatterPage(numericalPageText)).toBe(false);
+  });
+
+  it('still catches actual cover / OMR instruction pages', () => {
+    const coverText = `
+      GENERAL INSTRUCTIONS
+      Read the instructions carefully. Test Booklet Code: A
+      1. Immediately fill in the particulars on this page with blue/black ball point pen.
+      2. Never use whiteners on the OMR sheet. Multiple markings will be treated as invalid.
+    `;
+    expect(isInstructionOrFrontMatterPage(coverText)).toBe(true);
+  });
+});
+
+describe('localAnswerKeyParser', () => {
+  it('normalizes all multi-correct formats without truncating B,C,D to B', () => {
+    expect(normalizeAnswerToken('(B, C, D)')).toBe('B,C,D');
+    expect(normalizeAnswerToken('(B), (C), (D)')).toBe('B,C,D');
+    expect(normalizeAnswerToken('(B)(C)(D)')).toBe('B,C,D');
+    expect(normalizeAnswerToken('B C D')).toBe('B,C,D');
+    expect(normalizeAnswerToken('B; C; D')).toBe('B,C,D');
+    expect(normalizeAnswerToken('(1.72-1.75)')).toBe('1.72-1.75');
+    expect(normalizeAnswerToken('BONUS')).toBe('BONUS');
+  });
+
+  it('parses wide-gap and multi-column tabular answer keys cleanly', () => {
+    const items: RawAnswerPdfItem[] = [
+      // Physics Q5 (single column cell)
+      { x: 50, y: 120, width: 45, str: '5. (A, C)' },
+      // Chemistry Q21 split across B and , C, D with a 48px gap
+      { x: 220, y: 120, width: 32, str: '21. B' },
+      { x: 300, y: 120, width: 34, str: ', C, D' },
+      // Chemistry Q22 with separate paren tokens "(B), (C), (D)"
+      { x: 220, y: 150, width: 85, str: '22. (B), (C), (D)' },
+      // Chemistry Q23 tabular gap 100px between Q.No and answer
+      { x: 220, y: 180, width: 20, str: '23.' },
+      { x: 340, y: 180, width: 55, str: 'B, C, D' },
+      // Maths Q35 numerical range in 3rd column
+      { x: 430, y: 120, width: 70, str: '35. (1.72-1.75)' },
+    ];
+
+    const entries = parseAnswerKeyItems(items, 48);
+    expect(entries).toEqual([
+      { qNum: 5, answer: 'A,C', isBonus: false },
+      { qNum: 21, answer: 'B,C,D', isBonus: false },
+      { qNum: 22, answer: 'B,C,D', isBonus: false },
+      { qNum: 23, answer: 'B,C,D', isBonus: false },
+      { qNum: 35, answer: '1.72-1.75', isBonus: false },
     ]);
   });
 });

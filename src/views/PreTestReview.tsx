@@ -50,7 +50,7 @@ export default function PreTestReview() {
           qNum: img.qNum,
           url: URL.createObjectURL(img.blob),
           aspectRatio: img.aspectRatio,
-          isFlagged: img.aspectRatio < 0.3 || img.aspectRatio > 8 || img.aspectRatio === 0,
+          isFlagged: img.aspectRatio < 0.25 || img.aspectRatio > 13 || img.aspectRatio === 0,
           sourcePages: img.sourcePages || [0],
         }))
       );

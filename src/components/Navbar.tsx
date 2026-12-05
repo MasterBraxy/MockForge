@@ -18,13 +18,13 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [localKey, setLocalKey] = useState(state.settings.geminiApiKey);
   const [localModel, setLocalModel] = useState(state.settings.defaultModel || 'gemini-3.8-flash');
-  const [localFallbackModel, setLocalFallbackModel] = useState(state.settings.fallbackModel || 'gemini-2.0-flash');
+  const [localFallbackModel, setLocalFallbackModel] = useState(state.settings.fallbackModel || '');
   const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
     setLocalKey(state.settings.geminiApiKey);
     setLocalModel(state.settings.defaultModel || 'gemini-3.8-flash');
-    setLocalFallbackModel(state.settings.fallbackModel || 'gemini-2.0-flash');
+    setLocalFallbackModel(state.settings.fallbackModel || '');
   }, [state.settings.geminiApiKey, state.settings.defaultModel, state.settings.fallbackModel]);
 
   useEffect(() => {
@@ -67,7 +67,7 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
     updateSettings({
       geminiApiKey: localKey.trim(),
       defaultModel: localModel.trim() || 'gemini-3.8-flash',
-      fallbackModel: localFallbackModel.trim() || 'gemini-2.0-flash',
+      fallbackModel: localFallbackModel.trim(),
     });
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 1800);
@@ -234,25 +234,24 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
                   />
                   <datalist id="nav-model-suggestions">
                     <option value="gemini-3.8-flash" />
-                    <option value="gemini-2.0-flash" />
-                    <option value="gemini-1.5-flash" />
+                    <option value="gemini-3.8-pro" />
                   </datalist>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-exam-muted uppercase tracking-wide mb-1.5">
-                    Fallback Model
+                    Fallback Model <span className="opacity-60 font-normal">(optional)</span>
                   </label>
                   <input
                     type="text"
                     list="nav-fallback-suggestions"
                     value={localFallbackModel}
+                    placeholder="gemini-3.8-flash"
                     onChange={(e) => setLocalFallbackModel(e.target.value)}
                     className="w-full bg-exam-card border border-exam-border rounded-xl px-3 py-2 text-exam-text focus:outline-none focus:border-brand-purple text-xs font-mono"
                   />
                   <datalist id="nav-fallback-suggestions">
-                    <option value="gemini-2.0-flash" />
-                    <option value="gemini-1.5-flash" />
                     <option value="gemini-3.8-flash" />
+                    <option value="gemini-3.8-pro" />
                   </datalist>
                 </div>
               </div>

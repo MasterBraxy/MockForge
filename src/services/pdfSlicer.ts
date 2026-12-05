@@ -22,7 +22,10 @@ import {
 } from './offlineOcrSlicer';
 import {
   AnchorCandidate,
+  detectContentBottomY,
   detectTwoColumnFromTextItems,
+  isInstructionOrFrontMatterPage,
+  isSectionOrSubjectHeaderLine,
   matchQuestionAnchorText,
   selectConsistentQuestionAnchors,
   TextItemBox,
@@ -60,6 +63,7 @@ interface PageData {
   canvas: HTMLCanvasElement;
   width: number;
   height: number;
+  contentBottomY: number;
   gutterX: number;
   isTwoColumn: boolean;
   colBounds: Array<[number, number]>; // [ [xmin, xmax], [xmin, xmax] ]
@@ -113,7 +117,7 @@ export async function slicePDFWithGeminiVision(
 
     // Extract text items with viewport coordinates
     const textContent = await page.getTextContent();
-    const textItems: TextItemBox[] = [];
+    const rawItems: TextItemBox[] = [];
 
     for (const it of textContent.items as any[]) {
       if (!it.str || it.str.trim() === '') continue;
@@ -121,10 +125,9 @@ export async function slicePDFWithGeminiVision(
       const itemHeight = Math.max(10, Math.abs(it.transform[3] || 10) * RENDER_SCALE);
       const itemWidth = (it.width || 0) * RENDER_SCALE;
 
-      // Filter out repeating top headers (<4%) and bottom footers (>93.5%)
-      if (vy < 0.04 * canvas.height || vy > 0.935 * canvas.height) continue;
+      if (vy < 0.04 * canvas.height || vy > 0.992 * canvas.height) continue;
 
-      textItems.push({
+      rawItems.push({
         x: Math.round(vx),
         baselineY: Math.round(vy),
         str: it.str,
@@ -133,6 +136,12 @@ export async function slicePDFWithGeminiVision(
       });
     }
 
+    // Dynamically detect page bottom (preserves options reaching ~95% while excluding real footers)
+    const contentBottomY = rawItems.length > 0
+      ? detectContentBottomY(rawItems, canvas.height)
+      : Math.round(canvas.height * 0.96);
+
+    const textItems = rawItems.filter((it) => it.baselineY <= contentBottomY);
     const rawText = (textContent.items as any[]).map((it) => it.str).join(' ');
 
     // Detect Dynamic Gutter & 1-Col vs 2-Col
@@ -143,6 +152,7 @@ export async function slicePDFWithGeminiVision(
       canvas,
       width: canvas.width,
       height: canvas.height,
+      contentBottomY,
       gutterX,
       isTwoColumn,
       colBounds,
@@ -152,6 +162,28 @@ export async function slicePDFWithGeminiVision(
 
     const pct = 10 + Math.round((i / numPages) * 35);
     onProgress(pct, `Rendered page ${i} of ${numPages}…`);
+  }
+
+  // Document-level column consistency: if paper is predominantly 1-column (>= 65% of body pages),
+  // collapse any rare false 2-col page (e.g. a Matching List table) that has 0 right-col question starts.
+  const bodyPages = pages.filter((p) => p.textItems.length >= 20 && !isInstructionOrFrontMatterPage(p.rawText));
+  const oneColBodyCount = bodyPages.filter((p) => !p.isTwoColumn).length;
+  if (bodyPages.length >= 3 && oneColBodyCount / bodyPages.length >= 0.65) {
+    for (const p of pages) {
+      if (!p.isTwoColumn || p.colBounds.length < 2) continue;
+      const rightStart = p.colBounds[1][0];
+      const rightItems = p.textItems.filter((it) => it.x >= rightStart - 4);
+      const rightLines = groupTextIntoLines(rightItems);
+      const rightQStarts = rightLines.filter(
+        (l) =>
+          matchQuestionAnchorText(l.text, 'NUMBERED') !== null ||
+          matchQuestionAnchorText(l.text, 'EXPLICIT_Q') !== null
+      ).length;
+      if (rightQStarts === 0) {
+        p.isTwoColumn = false;
+        p.colBounds = [[0, p.width]];
+      }
+    }
   }
 
   onProgress(50, 'Detecting question anchors with Line-Grouping algorithm…');
@@ -181,6 +213,45 @@ export async function slicePDFWithGeminiVision(
         : pass1;
     anchors = chosen.anchors;
     frontMatterTexts.push(...chosen.frontMatterTexts);
+
+    // Log diagnostic summary per page so any skipped page is immediately transparent
+    console.debug(
+      '[pdfSlicer] Page summary:',
+      pages.map((p, idx) => ({
+        page: p.pageNumber,
+        items: p.textItems.length,
+        cols: p.colBounds.length,
+        isInstruction: isInstructionOrFrontMatterPage(p.rawText),
+        anchorsFound: anchors.filter((a) => a.pageIndex === idx).map((a) => a.qNum),
+      }))
+    );
+
+    // If any non-instruction page after cover had 0 digital text items (embedded image scan inside digital PDF),
+    // recover anchors on ONLY those image pages offline with Tesseract.
+    const imageOnlyPages = pages
+      .map((p, idx) => ({ p, idx }))
+      .filter(
+        ({ p, idx }) =>
+          idx >= 1 &&
+          p.textItems.length < 18 &&
+          !isInstructionOrFrontMatterPage(p.rawText) &&
+          !anchors.some((a) => a.pageIndex === idx)
+      );
+    if (imageOnlyPages.length > 0 && anchors.length >= 2) {
+      const scanRes = await detectScannedAnchorsOffline(
+        imageOnlyPages.map(({ p }) => p),
+        isInstructionOrFrontMatterPage,
+        onProgress
+      );
+      const seenQ = new Set(anchors.map((a) => a.qNum));
+      for (const rec of scanRes.anchors) {
+        const realPageIdx = imageOnlyPages[rec.pageIndex]?.idx;
+        if (realPageIdx === undefined || seenQ.has(rec.qNum)) continue;
+        seenQ.add(rec.qNum);
+        anchors.push({ ...rec, pageIndex: realPageIdx });
+      }
+      anchors.sort((a, b) => a.qNum - b.qNum);
+    }
   } else {
     // Scanned PDF (no readable text layer): treat first 2 pages as potential front-matter
     for (let i = 0; i < Math.min(2, pages.length); i++) {
@@ -229,7 +300,8 @@ export async function slicePDFWithGeminiVision(
     // Case A: Next question is in the SAME column on the SAME page
     if (nextAnchor && nextAnchor.pageIndex === anchor.pageIndex && nextAnchor.colIdx === anchor.colIdx) {
       const cropY1 = anchor.topY;
-      const cropY2 = Math.min(Math.round(page.height * 0.935), nextAnchor.topY - 8);
+      const rawCropY2 = Math.min(page.contentBottomY, nextAnchor.topY - 8);
+      const cropY2 = trimBeforeNextHeaderY(page, anchor.colBounds, cropY1 + 28, rawCropY2);
       const cropH = Math.max(40, cropY2 - cropY1);
       const cropW = anchor.colBounds[1] - anchor.colBounds[0];
 
@@ -253,7 +325,9 @@ export async function slicePDFWithGeminiVision(
     } else {
       // Case B: Last question in this column/page -> Slice Strip 1 + check Strip 2 continuation
       const strip1Y1 = anchor.topY;
-      const strip1Y2 = Math.min(Math.round(page.height * 0.935), findLastContentY(page.canvas, anchor.colBounds, strip1Y1));
+      const lastY = findLastContentY(page.canvas, anchor.colBounds, strip1Y1, page.contentBottomY);
+      const rawStrip1Y2 = Math.min(page.contentBottomY, lastY);
+      const strip1Y2 = trimBeforeNextHeaderY(page, anchor.colBounds, strip1Y1 + 28, rawStrip1Y2);
       const strip1H = Math.max(40, strip1Y2 - strip1Y1);
       const strip1W = anchor.colBounds[1] - anchor.colBounds[0];
 
@@ -282,9 +356,24 @@ export async function slicePDFWithGeminiVision(
         const nextColPage = pages[nextAnchor.pageIndex];
         const nextColBounds = nextAnchor.colBounds;
         const contY1 = Math.round(nextColPage.height * 0.04);
-        const contY2 = Math.max(contY1, nextAnchor.topY - 8);
+        const rawContY2 = Math.max(contY1, nextAnchor.topY - 8);
+        const contY2 = trimBeforeNextHeaderY(nextColPage, nextColBounds, contY1, rawContY2);
+        const trimmedAtHeader = contY2 < rawContY2;
+        const hasTextBeforeHeader =
+          !trimmedAtHeader ||
+          nextColPage.textItems.some(
+            (it) =>
+              it.x >= nextColBounds[0] - 4 &&
+              it.x < nextColBounds[1] + 4 &&
+              it.baselineY >= contY1 + 8 &&
+              it.baselineY <= contY2
+          );
 
-        if (contY2 - contY1 > 25 && hasNonWhiteContent(nextColPage.canvas, nextColBounds, contY1, contY2)) {
+        if (
+          contY2 - contY1 > 28 &&
+          (hasTextBeforeHeader || contY2 - contY1 > 80) &&
+          hasNonWhiteContent(nextColPage.canvas, nextColBounds, contY1, contY2)
+        ) {
           const contW = nextColBounds[1] - nextColBounds[0];
           const contH = contY2 - contY1;
 
@@ -320,12 +409,13 @@ export async function slicePDFWithGeminiVision(
 
         if (contPage && contColBounds) {
           const contY1 = Math.round(contPage.height * 0.04);
-          const contY2 = Math.min(
-            Math.round(contPage.height * 0.935),
-            findLastContentY(contPage.canvas, contColBounds, contY1)
+          const rawContY2 = Math.min(
+            contPage.contentBottomY,
+            findLastContentY(contPage.canvas, contColBounds, contY1, contPage.contentBottomY)
           );
+          const contY2 = trimBeforeNextHeaderY(contPage, contColBounds, contY1, rawContY2);
 
-          if (contY2 - contY1 > 25 && hasNonWhiteContent(contPage.canvas, contColBounds, contY1, contY2)) {
+          if (contY2 - contY1 > 28 && hasNonWhiteContent(contPage.canvas, contColBounds, contY1, contY2)) {
             const contW = contColBounds[1] - contColBounds[0];
             const contH = contY2 - contY1;
 
@@ -610,25 +700,64 @@ function groupTextIntoLines(
     .sort((a, b) => a.baselineY - b.baselineY);
 }
 
-// ---- Find Last Content Y in a Column ----
+// ---- Trim Before Section / Subject Heading Inside Crop Window ----
+function trimBeforeNextHeaderY(
+  page: PageData,
+  colBounds: [number, number],
+  scanStartY: number,
+  yEnd: number
+): number {
+  if (yEnd <= scanStartY || page.textItems.length === 0) return yEnd;
+
+  const [colMinX, colMaxX] = colBounds;
+  const itemsInBand = page.textItems.filter(
+    (it) =>
+      it.x >= colMinX - 4 &&
+      it.x < colMaxX + 4 &&
+      it.baselineY >= scanStartY &&
+      it.baselineY <= yEnd + 4
+  );
+  if (itemsInBand.length === 0) return yEnd;
+
+  const lines = groupTextIntoLines(itemsInBand);
+  for (const line of lines) {
+    if (isSectionOrSubjectHeaderLine(line.text)) {
+      const approxTop = Math.max(0, Math.round(line.baselineY - line.fontHeight - 6));
+      const snapped = snapToNearestWhiteGap(page.canvas, colBounds, approxTop, 14, 4);
+      return Math.min(yEnd, snapped);
+    }
+  }
+  return yEnd;
+}
+
+// ---- Find Last Content Y in a Column (Inset to ignore page frame borders) ----
 function findLastContentY(
   canvas: HTMLCanvasElement,
   colBounds: [number, number],
-  startY: number
+  startY: number,
+  maxEndY?: number
 ): number {
-  const w = colBounds[1] - colBounds[0];
-  const endY = Math.round(canvas.height * 0.93);
+  const colW = colBounds[1] - colBounds[0];
+  const inset = Math.max(18, Math.min(60, Math.round(colW * 0.055)));
+  const x1 = Math.max(0, colBounds[0] + inset);
+  const x2 = Math.min(canvas.width, colBounds[1] - inset);
+  const w = x2 - x1;
+  const endY = Math.min(canvas.height, maxEndY ?? Math.round(canvas.height * 0.96));
   const h = endY - startY;
-  if (h <= 0) return endY;
+  if (w <= 10 || h <= 0) return endY;
 
   const ctx = canvas.getContext('2d')!;
   try {
-    const imgData = ctx.getImageData(colBounds[0], startY, w, h).data;
+    const imgData = ctx.getImageData(x1, startY, w, h).data;
     for (let row = h - 1; row >= 0; row -= 3) {
-      for (let col = 0; col < w; col += 6) {
+      let darkInRow = 0;
+      for (let col = 0; col < w; col += 5) {
         const idx = (row * w + col) * 4;
         if ((imgData[idx] + imgData[idx + 1] + imgData[idx + 2]) / 3 < 235) {
-          return Math.min(endY, startY + row + 14);
+          darkInRow++;
+          if (darkInRow >= 3) {
+            return Math.min(endY, startY + row + 18);
+          }
         }
       }
     }
@@ -638,25 +767,29 @@ function findLastContentY(
   return endY;
 }
 
-// ---- Check if Rectangle Has Non-White Content ----
+// ---- Check if Rectangle Has Non-White Content (Ignoring outer page frame borders) ----
 function hasNonWhiteContent(
   canvas: HTMLCanvasElement,
   colBounds: [number, number],
   y1: number,
   y2: number
 ): boolean {
-  const w = colBounds[1] - colBounds[0];
+  const colW = colBounds[1] - colBounds[0];
+  const inset = Math.max(18, Math.min(60, Math.round(colW * 0.055)));
+  const x1 = Math.max(0, colBounds[0] + inset);
+  const x2 = Math.min(canvas.width, colBounds[1] - inset);
+  const w = x2 - x1;
   const h = y2 - y1;
-  if (w <= 0 || h <= 0) return false;
+  if (w <= 10 || h <= 0) return false;
 
   const ctx = canvas.getContext('2d')!;
   try {
-    const data = ctx.getImageData(colBounds[0], y1, w, h).data;
+    const data = ctx.getImageData(x1, y1, w, h).data;
     let darkCount = 0;
     for (let i = 0; i < data.length; i += 16) {
       if ((data[i] + data[i + 1] + data[i + 2]) / 3 < 235) {
         darkCount++;
-        if (darkCount > 40) return true;
+        if (darkCount > 45) return true;
       }
     }
   } catch {
@@ -801,44 +934,8 @@ export async function slicePDF(
 }
 
 // ============================================================
-// Instruction-Page Detection & Multi-Subject Anchor Detection
+// Question Anchor Detection
 // ============================================================
-
-function isInstructionOrFrontMatterPage(rawText: string): boolean {
-  const lower = rawText.toLowerCase();
-  const instructionSignals = [
-    /immediately\s+fill\s+in\s+the\s+particulars/,
-    /read\s+the\s+instructions\s+carefully/,
-    /general\s+instructions/,
-    /important\s+instructions/,
-    /never\s+use\s+whiteners/,
-    /writing\s+on\s+the\s+omr/,
-    /multiple\s+markings\s+will\s+be\s+treated\s+as\s+invalid/,
-    /test\s+booklet\s+code/,
-    /do\s+not\s+open\s+(?:this|the)\s+(?:test|question)\s+booklet/,
-    /important\s*(?:constants|values)|values\s*of\s*general\s*constants/,
-    /rough\s+work\s+should\s+be\s+done/,
-    /the\s+test\s+is\s+of\s+\d+\s*hours?\s*duration/,
-    /darkening\s+the\s+(?:bubble|circle|oval)/,
-    /omr\s+sheet/,
-    /full\s+marks\s*[:\-]/,
-    /partial\s+marks\s*[:\-]/,
-    /zero\s+marks\s*[:\-]/,
-    /negative\s+marks\s*[:\-]/,
-    /avogadro|planck|boltzmann|rydberg|faraday/,
-  ];
-
-  const signalHits = instructionSignals.filter((re) => re.test(lower)).length;
-  // Strong instruction/OMR-rule pages (2+ distinct instruction signals) are NEVER question pages,
-  // even if their marking-scheme examples mention (A), (B), (C), (D).
-  if (signalHits >= 2) return true;
-
-  const optionMarkers = (rawText.match(/\([A-D]\)/g) || []).length;
-  if (signalHits >= 1 && /marking\s+scheme|duration|maximum\s+marks/i.test(lower) && optionMarkers < 4) {
-    return true;
-  }
-  return false;
-}
 
 interface RichAnchorCandidate extends AnchorCandidate {
   colBounds: [number, number];
@@ -978,14 +1075,14 @@ function recoverDigitalGapAnchors(
       const [colMinX, colMaxX] = slot.colBounds;
       const colMargin = colMargins.get(`${slot.pageIndex}:${slot.colIdx}`) ?? colMinX;
       const yMin = sIdx === fromSlot ? prev.topY + 18 : Math.round(page.height * 0.04);
-      const yMax = sIdx === toSlot ? next.topY - 6 : Math.round(page.height * 0.935);
+      const yMax = sIdx === toSlot ? next.topY - 6 : page.contentBottomY;
 
       const itemsInCol = page.textItems
         .filter(
           (it) =>
             it.x >= colMinX - 4 &&
             it.x < colMaxX + 4 &&
-            it.x <= colMargin + Math.max(70, Math.round(page.width * 0.08)) &&
+            it.x <= colMargin + Math.max(100, Math.round(page.width * 0.11)) &&
             it.baselineY >= yMin &&
             it.baselineY <= yMax
         )
@@ -1004,18 +1101,18 @@ function recoverDigitalGapAnchors(
 
     let searchIdx = 0;
     for (let q = prev.qNum + 1; q < next.qNum; q++) {
-      // Support both global Q and local section/subject resets (mod inferred from prev if reset occurred,
-      // though typically gap recovery runs on global sequential stretches)
       for (let k = searchIdx; k < windowItems.length; k++) {
         const entry = windowItems[k];
-        const parsed = matchQuestionAnchorText(entry.item.str, mode);
+        const parsed =
+          matchQuestionAnchorText(entry.item.str, mode) ??
+          matchQuestionAnchorText(entry.item.str, mode === 'NUMBERED' ? 'EXPLICIT_Q' : 'NUMBERED');
+        const tok = entry.item.str.trim();
         const exactPlainNum =
-          mode === 'NUMBERED' && entry.item.str.trim() === String(q) ? q : null;
+          tok === String(q) || tok === String(q).padStart(2, '0') ? q : null;
 
-        // If raw token matches "8." / "Q8" OR bare "8" at very tight left margin followed by prose
         const matchedNum = parsed?.localQ ?? exactPlainNum;
         if (matchedNum !== q) continue;
-        if (exactPlainNum !== null && entry.item.x - entry.colMargin > 28) continue;
+        if (exactPlainNum !== null && entry.item.x - entry.colMargin > 34) continue;
 
         const page = pages[entry.pageIndex];
         const rawTopY = Math.max(
@@ -1330,6 +1427,7 @@ export async function sliceImagesToQuestions(
       canvas,
       width: canvas.width,
       height: canvas.height,
+      contentBottomY: canvas.height,
       gutterX: Math.round(canvas.width / 2),
       isTwoColumn: false,
       colBounds: [[0, canvas.width]],

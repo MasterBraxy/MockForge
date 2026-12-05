@@ -9,10 +9,16 @@ import { PaperMetadata, AnswerKey, AnswerKeyEntry, SubjectInfo, SectionRule } fr
 export const DEFAULT_MODEL = 'gemini-3.8-flash';
 
 export function normalizeModel(model?: string): string {
-  if (!model || model.trim() === '' || model.includes('gemini-2.5')) {
-    return 'gemini-3.8-flash';
+  const m = (model ?? '').trim().replace(/^models\//, '');
+  if (
+    !m ||
+    m.includes('gemini-1.5') ||
+    m.includes('gemini-2.0') ||
+    m.includes('gemini-2.5')
+  ) {
+    return DEFAULT_MODEL;
   }
-  return model.trim().replace(/^models\//, '');
+  return m;
 }
 
 function getClient(apiKey: string): GoogleGenAI {
@@ -492,15 +498,27 @@ export async function parseAnswerKeyImage(
 export function parseAnswerKeyText(raw: string, paperId: string): AnswerKey {
   const entries: AnswerKeyEntry[] = [];
   const lineRe =
-    /(?:Q\.?\s*)?(\d+)[.):\s]+\(?([A-Da-d,\s]+|BONUS|[\d.+\-]+(?:\s*(?:OR|to|-)\s*[\d.+\-]+)*)\)?/gi;
+    /(?:Q\.?\s*)?(\d+)[.):\s]+((?:\(?[A-Da-d]\)?(?:\s*[,;/&\s]\s*|\s*\)\s*\(\s*|\s+)*)+|BONUS|-?[\d.]+(?:\s*(?:OR|to|-)\s*-?[\d.]+)*)/gi;
   let m: RegExpExecArray | null;
   while ((m = lineRe.exec(raw)) !== null) {
     const qNum = parseInt(m[1], 10);
-    const ans = m[2].trim().toUpperCase().replace(/\s+/g, '');
+    let body = m[2].trim();
     if (isNaN(qNum) || qNum < 1) continue;
+
+    let ans: string;
+    if (/^\(?\s*BONUS\s*\)?$/i.test(body)) {
+      ans = 'BONUS';
+    } else if (/^(?:[,;/&\s()*+]*[A-Da-d][,;/&\s()*+]*)+$/i.test(body)) {
+      const letters = Array.from(new Set(body.toUpperCase().match(/[A-D]/g) || []));
+      ans = letters.join(',');
+    } else {
+      ans = body.toUpperCase().replace(/\s+/g, '');
+    }
+
+    if (!ans) continue;
     entries.push({
       qNum,
-      answer: ans === 'BONUS' ? 'BONUS' : ans,
+      answer: ans,
       isBonus: ans === 'BONUS',
     });
   }

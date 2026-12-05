@@ -131,12 +131,14 @@ export function detectTwoColumnFromTextItems(
 
   let bestSplit = preferredGutterX ?? Math.round(pageWidth / 2);
   let bestCrossings = Infinity;
+  let bestProseLeftCrossings = 0;
   let bestCleanDual = -1;
   let bestClearance = -Infinity;
   let bestDist = Infinity;
 
   for (const s of candidates) {
     let crossingRows = 0;
+    let proseLeftCrossings = 0;
     let cleanDualRows = 0;
     let minClearance = Infinity;
 
@@ -158,17 +160,29 @@ export function detectTwoColumnFromTextItems(
         }
       }
 
-      if (hasSpanCross) {
+      const rowCrosses =
+        hasSpanCross ||
+        Boolean(lastLeft && firstRight && firstRight.x - (lastLeft.x + Math.max(2, lastLeft.width)) <= maxWordGap);
+
+      if (rowCrosses) {
         crossingRows++;
+        // Check if this crossing row begins near left margin as real question/sentence prose
+        if (row[0].x < pageWidth * 0.24) {
+          const rowText = joinLine(row).text;
+          if (
+            !isSectionOrSubjectHeaderLine(rowText) &&
+            !/^(?:list\s*[-–—]?\s*[1i]+|column\s*[-–—]?\s*[1i]+)$/i.test(rowText)
+          ) {
+            proseLeftCrossings++;
+          }
+        }
         continue;
       }
 
       if (lastLeft && firstRight) {
         const leftEnd = lastLeft.x + Math.max(2, lastLeft.width);
         const gap = firstRight.x - leftEnd;
-        if (gap <= maxWordGap) {
-          crossingRows++;
-        } else if (gap >= minGutterGap) {
+        if (gap >= minGutterGap) {
           cleanDualRows++;
           const clearance = Math.min(s - leftEnd, firstRight.x - s);
           if (clearance < minClearance) minClearance = clearance;
@@ -189,6 +203,7 @@ export function detectTwoColumnFromTextItems(
     if (isBetter) {
       bestSplit = s;
       bestCrossings = crossingRows;
+      bestProseLeftCrossings = proseLeftCrossings;
       bestCleanDual = cleanDualRows;
       bestClearance = minClearance;
       bestDist = distToPreferred;
@@ -198,12 +213,37 @@ export function detectTwoColumnFromTextItems(
   const leftItemsCount = sorted.filter((it) => it.x + it.width * 0.5 < bestSplit - 12).length;
   const rightItemsCount = sorted.filter((it) => it.x + it.width * 0.5 > bestSplit + 12).length;
 
-  // Allow up to ~14% (min 2) crossing rows for occasional full-width subject/section headers
+  // Detect Matching List / Column-I | Column-II tables straddling bestSplit without right-col questions
+  const hasListTableStraddle = rows.some((row) => {
+    const leftTxt = row
+      .filter((it) => it.x + it.width * 0.5 < bestSplit)
+      .map((it) => it.str)
+      .join(' ');
+    const rightTxt = row
+      .filter((it) => it.x >= bestSplit - 4)
+      .map((it) => it.str)
+      .join(' ');
+    return (
+      /\b(?:list|column)\s*[-–—]?\s*(?:i|1)\b/i.test(leftTxt) &&
+      /\b(?:list|column)\s*[-–—]?\s*(?:ii|2)\b/i.test(rightTxt)
+    );
+  });
+  const rightQuestionStarts = rows.filter((row) => {
+    const rightItems = row.filter((it) => it.x >= bestSplit - 4);
+    if (rightItems.length === 0) return false;
+    return matchQuestionAnchorText(joinLine(rightItems).text, 'NUMBERED') !== null ||
+      matchQuestionAnchorText(joinLine(rightItems).text, 'EXPLICIT_Q') !== null;
+  }).length;
+
+  // Allow up to ~14% (min 2) crossing rows for occasional centered headers,
+  // but NEVER split when >= 2 left-margin prose lines cross center OR a List-I/List-II table has no right questions.
   const maxAllowedCrossings = Math.max(2, Math.floor(rows.length * 0.14));
 
   const isTwoColumn =
     leftItemsCount >= 6 &&
     rightItemsCount >= 6 &&
+    bestProseLeftCrossings < 2 &&
+    !(hasListTableStraddle && rightQuestionStarts < 1) &&
     bestCrossings <= maxAllowedCrossings &&
     (bestCleanDual >= 4 || (bestCrossings === 0 && bestCleanDual >= 2));
 
@@ -341,4 +381,126 @@ function selectBestIncreasingChain<T extends AnchorCandidate>(seg: T[]): T[] {
   }
   chain.reverse();
   return chain;
+}
+
+/**
+ * Matches standalone section/subject/type heading lines (e.g. "SECTION-2",
+ * "One or More Than One Correct Type Questions", "Numerical Value Type Questions")
+ * without matching ordinary question prose or options.
+ */
+export function isSectionOrSubjectHeaderLine(rawText: string): boolean {
+  const t = rawText.replace(/\s+/g, ' ').trim();
+  if (!t || /^\([A-Da-d1-4]\)/.test(t) || /^\d{1,3}[.)]\s+/.test(t)) return false;
+
+  const patterns = [
+    /^(?:SECTION|PART)\s*[-–—:.]?\s*(?:[IVX]+|\d{1,2}|[A-D])\b(?:\s*[-–—:(]|$)/i,
+    /^(?:PHYSICS|CHEMISTRY|MATHEMATICS|MATHS)\b\s*(?:[-–—:(]|$)/i,
+    /^(?:Single\s+Correct|One\s+or\s+More(?:\s+Than\s+One)?(?:\s+Correct)?|Multiple\s+Correct|Numerical(?:\s+Value)?|Integer(?:\s+Value)?|Matching\s+List|Matrix\s+Match|Comprehension|Paragraph)\s*(?:Type\s*)?Questions?\b/i,
+    /^(?:Maximum\s+Marks|Marking\s+Scheme)\s*[:\-]/i,
+    /^\*?\s*This\s+section\s+contains\b/i,
+  ];
+  return patterns.some((re) => re.test(t));
+}
+
+/**
+ * Computes a dynamic bottom cutoff Y for a page from its bottom-edge text items
+ * so questions extending to ~94-95.5% of page height (e.g. option (D)) are not
+ * blindly chopped at 93%, while real page footers/page numbers are excluded.
+ */
+export function detectContentBottomY(
+  rawItems: TextItemBox[],
+  pageHeight: number
+): number {
+  const defaultBottom = Math.round(pageHeight * 0.968);
+  const scanStartY = pageHeight * 0.91;
+
+  const bottomItems = rawItems
+    .filter((it) => it.baselineY >= scanStartY && it.baselineY <= pageHeight * 0.992)
+    .sort((a, b) => a.baselineY - b.baselineY || a.x - b.x);
+
+  if (bottomItems.length === 0) return defaultBottom;
+
+  const lines: Array<{ baselineY: number; fontHeight: number; text: string }> = [];
+  let cur: TextItemBox[] = [];
+  for (const it of bottomItems) {
+    if (cur.length > 0 && Math.abs(cur[0].baselineY - it.baselineY) <= 8) {
+      cur.push(it);
+    } else {
+      if (cur.length > 0) lines.push(joinLine(cur));
+      cur = [it];
+    }
+  }
+  if (cur.length > 0) lines.push(joinLine(cur));
+
+  const footerRegex =
+    /(?:^page\b|rough\s*work|©|copyright|master\s*ncert|pw\s*web|www\.|\.com\b|all\s+rights\s+reserved|test\s+booklet\s+code)/i;
+
+  for (const line of lines) {
+    const isExplicitFooter = footerRegex.test(line.text);
+    const isBottomPageNumber =
+      line.baselineY >= pageHeight * 0.945 &&
+      /^(?:-\s*)?\d{1,3}(?:\s*-)?$|^page\s*\d+/i.test(line.text);
+
+    if (isExplicitFooter || isBottomPageNumber) {
+      return Math.min(defaultBottom, Math.max(Math.round(pageHeight * 0.91), line.baselineY - line.fontHeight - 6));
+    }
+  }
+
+  return defaultBottom;
+}
+
+function joinLine(items: TextItemBox[]): { baselineY: number; fontHeight: number; text: string } {
+  const sorted = [...items].sort((a, b) => a.x - b.x);
+  let text = sorted[0].str;
+  for (let i = 1; i < sorted.length; i++) {
+    const gap = sorted[i].x - (sorted[i - 1].x + sorted[i - 1].width);
+    text += gap > 2 ? ' ' + sorted[i].str : sorted[i].str;
+  }
+  return {
+    baselineY: sorted[0].baselineY,
+    fontHeight: Math.max(...sorted.map((i) => i.height)),
+    text: text.replace(/\s+/g, ' ').trim(),
+  };
+}
+
+/**
+ * Identifies cover / OMR instruction / constants front-matter pages.
+ * Carefully avoids false positives on question pages (especially optionless Numerical
+ * Value sections whose section header repeats "Maximum Marks / Full Marks / Zero Marks").
+ */
+export function isInstructionOrFrontMatterPage(rawText: string): boolean {
+  const lower = rawText.toLowerCase();
+
+  const coverOnlySignals = [
+    /immediately\s+fill\s+in\s+the\s+particulars/,
+    /general\s+instructions/,
+    /important\s+instructions/,
+    /never\s+use\s+whiteners/,
+    /writing\s+on\s+the\s+omr/,
+    /multiple\s+markings\s+will\s+be\s+treated\s+as\s+invalid/,
+    /test\s+booklet\s+code/,
+    /do\s+not\s+open\s+(?:this|the)\s+(?:test|question)\s+booklet/,
+    /important\s*(?:constants|values)|values\s*of\s*general\s*constants/,
+    /rough\s+work\s+should\s+be\s+done/,
+    /darkening\s+the\s+(?:bubble|circle|oval)/,
+    /\bomr\s+sheet\b/,
+  ];
+
+  const coverHits = coverOnlySignals.filter((re) => re.test(lower)).length;
+  if (coverHits >= 2) return true;
+
+  // Dedicated constants sheet
+  const constantHits = (lower.match(/\b(?:avogadro|planck|boltzmann|rydberg|faraday|permittivity|stefan)\b/g) || []).length;
+  if (/important\s*(?:constants|values)|values\s*of\s*general\s*constants/.test(lower) && constantHits >= 2) {
+    return true;
+  }
+
+  // Cover page with 1 strict cover phrase + paper duration/scheme overview AND very few option markers
+  const optionMarkers = (rawText.match(/\([A-D]\)/g) || []).length;
+  const hasPaperDuration = /the\s+test\s+is\s+of\s+\d+\s*hours?\s*duration|maximum\s+marks\s*[:\-]\s*\d{3}/i.test(lower);
+  if (coverHits >= 1 && hasPaperDuration && optionMarkers < 4) {
+    return true;
+  }
+
+  return false;
 }

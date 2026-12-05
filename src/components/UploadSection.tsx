@@ -15,13 +15,13 @@ export default function UploadSection() {
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [localKey, setLocalKey] = useState(state.settings.geminiApiKey);
   const [localModel, setLocalModel] = useState(state.settings.defaultModel || 'gemini-3.8-flash');
-  const [localFallbackModel, setLocalFallbackModel] = useState(state.settings.fallbackModel || 'gemini-2.0-flash');
+  const [localFallbackModel, setLocalFallbackModel] = useState(state.settings.fallbackModel || '');
   const fileRef = useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     setLocalKey(state.settings.geminiApiKey);
     setLocalModel(state.settings.defaultModel || 'gemini-3.8-flash');
-    setLocalFallbackModel(state.settings.fallbackModel || 'gemini-2.0-flash');
+    setLocalFallbackModel(state.settings.fallbackModel || '');
   }, [state.settings.geminiApiKey, state.settings.defaultModel, state.settings.fallbackModel]);
 
   const handleFiles = useCallback(
@@ -262,32 +262,31 @@ export default function UploadSection() {
                     </div>
                     <datalist id="upload-model-suggestions">
                       <option value="gemini-3.8-flash" />
-                      <option value="gemini-2.0-flash" />
-                      <option value="gemini-1.5-flash" />
+                      <option value="gemini-3.8-pro" />
                     </datalist>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-exam-muted mb-2">Fallback Model</label>
+                    <label className="block text-sm font-medium text-exam-muted mb-2">Fallback Model <span className="text-xs opacity-60">(optional)</span></label>
                     <div className="flex gap-2">
                       <input
                         type="text"
                         list="upload-fallback-model-suggestions"
                         value={localFallbackModel}
+                        placeholder="gemini-3.8-flash"
                         onChange={(e) => setLocalFallbackModel(e.target.value)}
                         className="flex-1 bg-exam-surface border border-exam-border rounded-xl px-3 py-2 text-exam-text focus:outline-none focus:border-brand-purple text-xs font-mono"
                       />
                       <button
                         type="button"
-                        onClick={() => updateSettings({ fallbackModel: localFallbackModel.trim() || 'gemini-2.0-flash' })}
+                        onClick={() => updateSettings({ fallbackModel: localFallbackModel.trim() })}
                         className="px-3 py-2 bg-brand-purple hover:bg-brand-purple-dark text-white rounded-xl text-xs font-semibold"
                       >
                         Save
                       </button>
                     </div>
                     <datalist id="upload-fallback-model-suggestions">
-                      <option value="gemini-2.0-flash" />
-                      <option value="gemini-1.5-flash" />
                       <option value="gemini-3.8-flash" />
+                      <option value="gemini-3.8-pro" />
                     </datalist>
                   </div>
                 </div>
