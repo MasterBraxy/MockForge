@@ -94,10 +94,28 @@ export interface ExamSession {
   startedAt: number; // Date.now()
   pausedMs: number; // cumulative paused milliseconds
   isPaused: boolean;
+  hasAcceptedInstructions?: boolean;
   submittedAt?: number;
   questions: QuestionState[]; // indexed by qNum-1
   activeQNum: number;
   activeSubjectName: string;
+}
+
+export type MistakeTag =
+  | 'CONCEPT_GAP'
+  | 'SILLY_MISTAKE'
+  | 'CALCULATION'
+  | 'TIME_PRESSURE'
+  | 'GUESSED'
+  | 'IMPORTANT';
+
+export interface QuestionNote {
+  paperId: string;
+  qNum: number;
+  bookmarked: boolean;
+  mistakeTag?: MistakeTag;
+  note: string;
+  updatedAt: number;
 }
 
 // ----- Answer Key -----
@@ -190,4 +208,5 @@ export interface AppSettings {
   invertQuestionImage: boolean;
   defaultModel: string;
   fallbackModel?: string; // Optional fallback model if primary fails after retries
+  candidateName?: string;
 }

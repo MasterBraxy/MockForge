@@ -11,6 +11,7 @@ import {
   TestResult,
   AnswerKey,
   AppSettings,
+  QuestionNote,
 } from '../types';
 
 interface JeeDB extends DBSchema {
@@ -49,6 +50,11 @@ interface JeeDB extends DBSchema {
     key: string; // paperId
     value: AnswerKey;
   };
+  questionNotes: {
+    key: [string, number]; // [paperId, qNum]
+    value: QuestionNote;
+    indexes: { byPaper: string };
+  };
   settings: {
     key: 'app';
     value: AppSettings;
@@ -59,7 +65,7 @@ let dbPromise: Promise<IDBPDatabase<JeeDB>> | null = null;
 
 function getDB(): Promise<IDBPDatabase<JeeDB>> {
   if (!dbPromise) {
-    dbPromise = openDB<JeeDB>('jee-cbt-simulator', 3, {
+    dbPromise = openDB<JeeDB>('jee-cbt-simulator', 4, {
       upgrade(db, oldVersion) {
         if (oldVersion < 1) {
           db.createObjectStore('papers', { keyPath: 'id' });
@@ -88,6 +94,14 @@ function getDB(): Promise<IDBPDatabase<JeeDB>> {
             db.createObjectStore('solutionPdfs', { keyPath: 'paperId' });
           }
         }
+        if (oldVersion < 4) {
+          if (!db.objectStoreNames.contains('questionNotes')) {
+            const qn = db.createObjectStore('questionNotes', {
+              keyPath: ['paperId', 'qNum'],
+            });
+            qn.createIndex('byPaper', 'paperId');
+          }
+        }
       },
     });
   }
@@ -113,7 +127,7 @@ export async function getAllPapers(): Promise<PaperMetadata[]> {
 export async function deletePaper(id: string): Promise<void> {
   const db = await getDB();
   const tx = db.transaction(
-    ['papers', 'questionImages', 'constantsImages', 'sessions', 'results', 'answerKeys', 'paperPdfs', 'solutionPdfs'],
+    ['papers', 'questionImages', 'constantsImages', 'sessions', 'results', 'answerKeys', 'paperPdfs', 'solutionPdfs', 'questionNotes'],
     'readwrite'
   );
   await Promise.all([
@@ -123,8 +137,8 @@ export async function deletePaper(id: string): Promise<void> {
     tx.objectStore('paperPdfs').delete(id),
     tx.objectStore('solutionPdfs').delete(id),
   ]);
-  // delete question images, sessions, and results by index
-  for (const storeName of ['questionImages', 'sessions', 'results'] as const) {
+  // delete question images, sessions, results, and notes by index
+  for (const storeName of ['questionImages', 'sessions', 'results', 'questionNotes'] as const) {
     const store = tx.objectStore(storeName);
     const idx = store.index('byPaper');
     let cursor = await idx.openCursor(id);
@@ -296,6 +310,17 @@ export async function saveAnswerKey(key: AnswerKey): Promise<void> {
 export async function getAnswerKey(paperId: string): Promise<AnswerKey | undefined> {
   const db = await getDB();
   return db.get('answerKeys', paperId);
+}
+
+// ---- Question Notes & Bookmarks ----
+export async function saveQuestionNote(note: QuestionNote): Promise<void> {
+  const db = await getDB();
+  await db.put('questionNotes', note);
+}
+
+export async function getQuestionNotesByPaper(paperId: string): Promise<QuestionNote[]> {
+  const db = await getDB();
+  return db.getAllFromIndex('questionNotes', 'byPaper', paperId);
 }
 
 // ---- Settings ----

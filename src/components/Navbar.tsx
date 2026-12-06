@@ -17,15 +17,22 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
   const [totalPapersCount, setTotalPapersCount] = useState(0);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [localKey, setLocalKey] = useState(state.settings.geminiApiKey);
+  const [localCandidateName, setLocalCandidateName] = useState(state.settings.candidateName || 'Candidate');
   const [localModel, setLocalModel] = useState(state.settings.defaultModel || 'gemini-3.8-flash');
   const [localFallbackModel, setLocalFallbackModel] = useState(state.settings.fallbackModel || '');
   const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
     setLocalKey(state.settings.geminiApiKey);
+    setLocalCandidateName(state.settings.candidateName || 'Candidate');
     setLocalModel(state.settings.defaultModel || 'gemini-3.8-flash');
     setLocalFallbackModel(state.settings.fallbackModel || '');
-  }, [state.settings.geminiApiKey, state.settings.defaultModel, state.settings.fallbackModel]);
+  }, [
+    state.settings.geminiApiKey,
+    state.settings.candidateName,
+    state.settings.defaultModel,
+    state.settings.fallbackModel,
+  ]);
 
   useEffect(() => {
     Promise.all([getAllPapers(), getAllSessions(), getAllResults()])
@@ -65,6 +72,7 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
 
   const handleSaveAllSettings = () => {
     updateSettings({
+      candidateName: localCandidateName.trim() || 'Candidate',
       geminiApiKey: localKey.trim(),
       defaultModel: localModel.trim() || 'gemini-3.8-flash',
       fallbackModel: localFallbackModel.trim(),
@@ -207,6 +215,20 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
             </div>
 
             <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-exam-muted uppercase tracking-wide mb-1.5">
+                  Candidate Display Name (shown on Exam &amp; Instructions)
+                </label>
+                <input
+                  type="text"
+                  value={localCandidateName}
+                  onChange={(e) => setLocalCandidateName(e.target.value)}
+                  placeholder="Candidate"
+                  maxLength={32}
+                  className="w-full bg-exam-card border border-exam-border rounded-xl px-4 py-2 text-exam-text placeholder-exam-muted focus:outline-none focus:border-brand-purple text-sm"
+                />
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-exam-muted uppercase tracking-wide mb-1.5">
                   Gemini API Key (optional: phone photos & AI hints)

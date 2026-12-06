@@ -44,6 +44,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   invertQuestionImage: false,
   defaultModel: 'gemini-3.8-flash',
   fallbackModel: '',
+  candidateName: 'Candidate',
 };
 
 const initialState: AppState = {
@@ -68,6 +69,7 @@ type Action =
   | { type: 'SET_ACTIVE_Q'; qNum: number; subjectName: string }
   | { type: 'SET_PROGRESS'; pct: number; msg: string }
   | { type: 'PAUSE_RESUME' }
+  | { type: 'BEGIN_EXAM' }
   | { type: 'SUBMIT_EXAM' }
   | { type: 'RESET' };
 
@@ -132,6 +134,21 @@ function reducer(state: AppState, action: Action): AppState {
           isPaused: !state.activeSession.isPaused,
         },
       };
+
+    case 'BEGIN_EXAM': {
+      if (!state.activeSession) return state;
+      const started = {
+        ...state.activeSession,
+        hasAcceptedInstructions: true,
+        startedAt: Date.now(),
+        pausedMs: 0,
+      };
+      saveSession(started).catch(console.error);
+      return {
+        ...state,
+        activeSession: started,
+      };
+    }
 
     case 'SUBMIT_EXAM':
       if (!state.activeSession) return state;
@@ -277,6 +294,7 @@ export function createExamSession(paper: PaperMetadata): ExamSession {
     startedAt: Date.now(),
     pausedMs: 0,
     isPaused: false,
+    hasAcceptedInstructions: false,
     questions,
     activeQNum: 1,
     activeSubjectName: paper.subjects[0]?.name ?? '',

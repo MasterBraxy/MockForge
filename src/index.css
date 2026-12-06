@@ -96,3 +96,11 @@ body {
 .label {
   @apply block text-xs font-semibold uppercase tracking-wide text-exam-muted mb-1.5;
 }
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
