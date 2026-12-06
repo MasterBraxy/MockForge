@@ -281,8 +281,9 @@ export function selectConsistentQuestionAnchors<T extends AnchorCandidate>(
 
   if (candidates.length === 0) return [];
 
-  // 2. Partition into subject-reset segments only when a genuine reset to 1..2 is confirmed
-  //    by sequential follow-ups (e.g. ..., 16, 17, 18 -> 1, 2, 3...)
+  // 2. Partition into subject-reset segments ONLY when a genuine reset to Q1..Q2 is confirmed
+  //    by sequential follow-ups reaching at least Q5 (prevents inside-question sub-lists like
+  //    Q18's "1. A reacts... 2. B reacts... 3. C reacts..." from falsely resetting numbering!).
   const segments: T[][] = [[]];
   let segmentMaxQ = 0;
 
@@ -290,11 +291,20 @@ export function selectConsistentQuestionAnchors<T extends AnchorCandidate>(
     const cur = candidates[i];
     const currentSeg = segments[segments.length - 1];
 
-    if (cur.localQ === 1 && segmentMaxQ >= 8 && currentSeg.length >= 4) {
-      // Look ahead within next 6 candidates to confirm real reset (1 followed by 2 or 3)
-      const lookahead = candidates.slice(i + 1, i + 7);
-      const hasResetFollowUp = lookahead.some((n) => n.localQ === 2 || n.localQ === 3);
-      if (hasResetFollowUp) {
+    if (cur.localQ === 1 && segmentMaxQ >= 8 && currentSeg.length >= 4 && cur.xOffsetFromMargin <= 24) {
+      const lookahead = candidates.slice(i + 1, i + 10);
+      const seqSet = new Set<number>([1]);
+      let highestInRun = 1;
+      for (const nxt of lookahead) {
+        if (nxt.localQ > highestInRun && nxt.localQ <= highestInRun + 2) {
+          highestInRun = nxt.localQ;
+          seqSet.add(nxt.localQ);
+        } else if (nxt.localQ === segmentMaxQ + 1) {
+          // Resumed original numbering (e.g. 19 right after 18) -> this was an internal sub-list!
+          break;
+        }
+      }
+      if (seqSet.size >= 4 && highestInRun >= 5) {
         segments.push([cur]);
         segmentMaxQ = 1;
         continue;
@@ -310,20 +320,26 @@ export function selectConsistentQuestionAnchors<T extends AnchorCandidate>(
   // 3. Weighted Longest Increasing Subsequence per segment
   const selectedAll: Array<T & { qNum: number }> = [];
   let qOffset = 0;
+  let maxGlobalQ = 0;
 
-  for (const seg of segments) {
-    const picked = selectBestIncreasingChain(seg);
+  for (let sIdx = 0; sIdx < segments.length; sIdx++) {
+    const picked = selectBestIncreasingChain(segments[sIdx]);
     if (picked.length === 0) continue;
 
+    // Only apply qOffset if this segment actually restarted near Q1
+    const isResetSegment = sIdx > 0 && picked[0].localQ <= 2 && maxGlobalQ >= 8;
+    const effectiveOffset = isResetSegment ? qOffset : 0;
+
     for (const p of picked) {
+      const globalQ = effectiveOffset + p.localQ;
       selectedAll.push({
         ...p,
-        qNum: qOffset + p.localQ,
+        qNum: globalQ,
       });
+      if (globalQ > maxGlobalQ) maxGlobalQ = globalQ;
     }
 
-    const segMax = picked[picked.length - 1].localQ;
-    qOffset += segMax;
+    qOffset = maxGlobalQ;
   }
 
   return selectedAll;
@@ -400,6 +416,18 @@ export function isSectionOrSubjectHeaderLine(rawText: string): boolean {
     /^\*?\s*This\s+section\s+contains\b/i,
   ];
   return patterns.some((re) => re.test(t));
+}
+
+/**
+ * Matches trailing end-of-paper feedback / helpline / app-promo footers (below last question)
+ * so QR codes and promo boxes do not get stitched into the final question.
+ */
+export function isTrailingPromoLine(rawText: string): boolean {
+  const t = rawText.replace(/\s+/g, ' ').trim();
+  if (!t) return false;
+  return /(?:kindly\s+share\s+your\s+feedback|prerna\s+helpline|emotional\s+wellness|pw\s+web\/app|smart\.link\/|end\s+of\s+(?:the\s+)?(?:question\s+)?paper|all\s+the\s+best\s*!)/i.test(
+    t
+  );
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   detectTwoColumnFromTextItems,
   isInstructionOrFrontMatterPage,
   isSectionOrSubjectHeaderLine,
+  isTrailingPromoLine,
   matchQuestionAnchorText,
   selectConsistentQuestionAnchors,
   TextItemBox,
@@ -18,6 +19,7 @@ import {
   parseAnswerKeyItems,
   RawAnswerPdfItem,
 } from '../services/localAnswerKeyParser';
+import { parseLocalPaperInstructions } from '../services/localPaperParser';
 
 function makeCandidate(
   localQ: number,
@@ -185,6 +187,72 @@ describe('selectConsistentQuestionAnchors', () => {
     expect(selected.map((s) => s.qNum)).toEqual([
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
       11, 12, 13, 14, 15, 16,
+    ]);
+  });
+
+  it('ignores sub-question numbered lists inside Q18 (1., 2., 3.) so Q19..Q48 stay unshifted (AITS Paper 2 bug)', () => {
+    const candidates: AnchorCandidate[] = [
+      ...Array.from({ length: 18 }, (_, i) =>
+        makeCandidate(i + 1, Math.floor(i / 3), 0, 150 + (i % 3) * 200)
+      ),
+      // Sub-list 1., 2., 3. inside Question 18 (slightly indented, then Q19 resumes)
+      makeCandidate(1, 6, 0, 400, 'DOT', 30),
+      makeCandidate(2, 6, 0, 440, 'DOT', 30),
+      makeCandidate(3, 6, 0, 480, 'DOT', 30),
+      ...Array.from({ length: 30 }, (_, i) =>
+        makeCandidate(19 + i, 6 + Math.floor((i + 1) / 3), 0, 150 + ((i + 1) % 3) * 200)
+      ),
+    ];
+
+    const selected = selectConsistentQuestionAnchors(candidates);
+    expect(selected.length).toBe(48);
+    expect(selected[0].qNum).toBe(1);
+    expect(selected[18].qNum).toBe(19);
+    expect(selected[47].qNum).toBe(48);
+  });
+});
+
+describe('isTrailingPromoLine & AITS Paper 2 4+4+8 marking parser', () => {
+  it('detects PW feedback / Prerna helpline / app link footers', () => {
+    expect(isTrailingPromoLine('Kindly Share Your Feedback for This Paper')).toBe(true);
+    expect(isTrailingPromoLine('PRERNA Helpline: +91 99905 00122')).toBe(true);
+    expect(isTrailingPromoLine('Find the value of |M . m|.')).toBe(false);
+  });
+
+  it('parses AITS 04 Paper 2 (4 Single +3/-1, 4 Multi +4/-2, 8 Numerical +4/0, 180 min)', () => {
+    const page1 = `
+      Topics Covered
+      General Instructions: The test is of 3 hours duration. The test booklet consists of 48 questions. The maximum marks are 180.
+      SECTION-1 (Maximum Marks: 12)
+      This section contains FOUR (04) questions. ONLY ONE of these four options is the correct answer.
+      Full Marks : +3 If ONLY the correct option is chosen; Zero Marks : 0; Negative Marks : –1 In all other cases.
+      SECTION-2 (Maximum Marks: 16)
+      This section contains FOUR (04) questions. ONE OR MORE THAN ONE of these four option(s) is(are) correct answer(s).
+      Full Marks : +4 ONLY if (all) the correct option(s) is(are) chosen; Partial Marks : +3; Partial Marks : +2; Partial Marks : +1; Zero Marks : 0; Negative Marks : –2 In all other cases.
+      DURATION : 90 Minutes DURATION : 180 Minutes DATE : 11/10/2026 M.MARKS : 180
+    `;
+    const page2 = `
+      SECTION-3 (Maximum Marks: 32)
+      This section contains EIGHT (08) questions.
+      The answer to each question is a NUMERICAL VALUE.
+      Full Marks : +4 If ONLY the correct numerical value is entered in the designated place; Zero Marks : 0 In all other cases.
+    `;
+
+    const meta = parseLocalPaperInstructions([page1, page2], 48, 'p2', 'AITS 04 Paper 2.pdf');
+    expect(meta.durationMinutes).toBe(180);
+    expect(meta.totalQuestions).toBe(48);
+    expect(meta.totalMarks).toBe(180);
+    expect(meta.subjects[0].sections).toHaveLength(3);
+    expect(meta.subjects[0].sections.map((s) => ({
+      type: s.questionType,
+      count: s.questionRange.end - s.questionRange.start + 1,
+      full: s.fullMarks,
+      neg: s.negativeMarks,
+      partial: s.partialMarkingMode,
+    }))).toEqual([
+      { type: 'SINGLE_CORRECT', count: 4, full: 3, neg: -1, partial: 'NONE' },
+      { type: 'MULTI_CORRECT', count: 4, full: 4, neg: -2, partial: 'JEE_ADV_PARTIAL' },
+      { type: 'NUMERICAL', count: 8, full: 4, neg: 0, partial: 'NONE' },
     ]);
   });
 });

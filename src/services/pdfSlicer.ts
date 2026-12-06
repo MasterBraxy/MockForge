@@ -26,6 +26,7 @@ import {
   detectTwoColumnFromTextItems,
   isInstructionOrFrontMatterPage,
   isSectionOrSubjectHeaderLine,
+  isTrailingPromoLine,
   matchQuestionAnchorText,
   selectConsistentQuestionAnchors,
   TextItemBox,
@@ -726,8 +727,69 @@ function trimBeforeNextHeaderY(
       const snapped = snapToNearestWhiteGap(page.canvas, colBounds, approxTop, 14, 4);
       return Math.min(yEnd, snapped);
     }
+
+    if (isTrailingPromoLine(line.text)) {
+      // Locate the last real question text line BEFORE this promo footer, then stop cleanly below it
+      // (skipping detached QR codes + helpline banners at the end of the paper).
+      const prevLines = lines.filter((l) => l.baselineY < line.baselineY && !isTrailingPromoLine(l.text));
+      const lastRealTextBottom =
+        prevLines.length > 0
+          ? Math.round(prevLines[prevLines.length - 1].baselineY + 28)
+          : Math.round(line.baselineY - line.fontHeight - 10);
+      const wideBlankAbovePromo = findWideBlankGapInRange(
+        page.canvas,
+        colBounds,
+        lastRealTextBottom,
+        Math.round(line.baselineY - line.fontHeight - 8),
+        34
+      );
+      return Math.min(yEnd, wideBlankAbovePromo ?? Math.max(scanStartY, lastRealTextBottom));
+    }
   }
   return yEnd;
+}
+
+function findWideBlankGapInRange(
+  canvas: HTMLCanvasElement,
+  colBounds: [number, number],
+  yStart: number,
+  yEnd: number,
+  minBlankRows = 34
+): number | null {
+  if (yEnd - yStart < minBlankRows) return null;
+  const colW = colBounds[1] - colBounds[0];
+  const inset = Math.max(18, Math.round(colW * 0.055));
+  const x1 = Math.max(0, colBounds[0] + inset);
+  const x2 = Math.min(canvas.width, colBounds[1] - inset);
+  const w = x2 - x1;
+  const h = yEnd - yStart;
+  if (w <= 10 || h <= 0) return null;
+
+  const ctx = canvas.getContext('2d')!;
+  try {
+    const data = ctx.getImageData(x1, yStart, w, h).data;
+    let blankRun = 0;
+    let blankStart = 0;
+    for (let row = 0; row < h; row++) {
+      let dark = 0;
+      for (let col = 0; col < w; col += 5) {
+        const idx = (row * w + col) * 4;
+        if ((data[idx] + data[idx + 1] + data[idx + 2]) / 3 < 235) dark++;
+      }
+      if (dark <= 1) {
+        if (blankRun === 0) blankStart = row;
+        blankRun++;
+        if (blankRun >= minBlankRows) {
+          return yStart + blankStart + 10;
+        }
+      } else {
+        blankRun = 0;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 // ---- Find Last Content Y in a Column (Inset to ignore page frame borders) ----

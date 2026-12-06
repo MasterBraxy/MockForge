@@ -19,8 +19,22 @@ export interface MarkingSchemePreset {
 // ---- Standard Coaching Presets ----
 export const MARKING_PRESETS: MarkingSchemePreset[] = [
   {
+    id: 'pw-adv-paper2-48',
+    name: 'PW / AITS JEE Adv Paper 2 (48Q: 4+4+8, 180M)',
+    description: '16 Qs per subject: 4 Single (+3/-1), 4 Multi (+4/-2 partial), 8 Numerical (+4/0)',
+    totalQuestions: 48,
+    totalMarks: 180,
+    examType: 'JEE_ADVANCED',
+    durationMinutes: 180,
+    subjects: createJeeAdvSubjectTemplate(48, [
+      { name: 'Section 1', type: 'SINGLE_CORRECT', count: 4, full: 3, neg: -1, partial: 'NONE' },
+      { name: 'Section 2', type: 'MULTI_CORRECT', count: 4, full: 4, neg: -2, partial: 'JEE_ADV_PARTIAL' },
+      { name: 'Section 3', type: 'NUMERICAL', count: 8, full: 4, neg: 0, partial: 'NONE' },
+    ]),
+  },
+  {
     id: 'pw-adv-48',
-    name: 'PW / Allen JEE Adv (48Q, 180M)',
+    name: 'PW / Allen JEE Adv Paper 1 (48Q: 4+3+6+3, 180M)',
     description: '16 Qs per subject: 4 Single (+3/-1), 3 Multi (+4/-2 partial), 6 Numerical (+4/0), 3 Matching (+4/-1)',
     totalQuestions: 48,
     totalMarks: 180,
@@ -166,14 +180,24 @@ export function parseLocalPaperInstructions(
 ): PaperMetadata {
   const fullText = frontMatterTexts.join('\n');
 
-  // 1. Duration
+  // 1. Duration (prefer explicit "3 hours duration" or largest valid paper duration, ignoring hidden "90 Minutes" template artifact)
   let durationMinutes = 180;
-  const durMatch =
-    fullText.match(/(\d+)\s*(?:Minutes|Mins|Min)\b/i) ||
-    fullText.match(/(\d+)\s*(?:Hours|Hrs|Hr)\b/i);
-  if (durMatch) {
-    const val = parseInt(durMatch[1], 10);
-    durationMinutes = val <= 10 ? val * 60 : val;
+  const hrsDurMatch = fullText.match(/(\d+)\s*hours?\s*duration/i);
+  const allMinMatches = Array.from(fullText.matchAll(/(\d+)\s*(?:Minutes|Mins|Min)\b/gi)).map((m) =>
+    parseInt(m[1], 10)
+  );
+  const allHrsMatches = Array.from(fullText.matchAll(/(\d+)\s*(?:Hours|Hrs|Hr)\b/gi)).map(
+    (m) => parseInt(m[1], 10) * 60
+  );
+
+  if (hrsDurMatch) {
+    durationMinutes = parseInt(hrsDurMatch[1], 10) * 60;
+  } else if (allMinMatches.length > 0) {
+    const valid = allMinMatches.filter((v) => v >= 15 && v <= 360);
+    durationMinutes = valid.length > 0 ? Math.max(...valid) : allMinMatches[0];
+  } else if (allHrsMatches.length > 0) {
+    const valid = allHrsMatches.filter((v) => v >= 30 && v <= 360);
+    durationMinutes = valid.length > 0 ? Math.max(...valid) : 180;
   }
 
   // 2. Total Marks
@@ -207,11 +231,16 @@ export function parseLocalPaperInstructions(
   const parsedPattern = parseSectionBlocksFromText(fullText);
 
   let matchedPreset = MARKING_PRESETS.find((p) => p.totalQuestions === totalQuestionsDetected);
+  if (totalQuestionsDetected === 48 && !/SECTION\s*[-–:]?\s*4|MATCHING|LIST\s*[-–]?\s*I/i.test(fullText)) {
+    matchedPreset = MARKING_PRESETS.find((p) => p.id === 'pw-adv-paper2-48') ?? matchedPreset;
+  } else if (totalQuestionsDetected === 48) {
+    matchedPreset = MARKING_PRESETS.find((p) => p.id === 'pw-adv-48') ?? matchedPreset;
+  }
   if (!matchedPreset) {
     if (examType === 'JEE_MAIN' || totalQuestionsDetected === 75) {
       matchedPreset = MARKING_PRESETS.find((p) => p.id === 'jee-main-75');
     } else {
-      matchedPreset = MARKING_PRESETS[0]; // PW 48Q default
+      matchedPreset = MARKING_PRESETS[0];
     }
   }
 
@@ -367,13 +396,17 @@ function parseSectionBlocksFromText(fullText: string): Array<{
 
     // Negative marks (parsed independently per section block)
     let neg = type === 'NUMERICAL' ? 0 : type === 'MULTI_CORRECT' ? -2 : -1;
-    if (/No\s*Negative|Zero\s*Marks\s*in\s*all\s*other|Negative\s*Marks\s*[:\s]*0\b/i.test(block) && !/-\s*[12]/.test(block)) {
+    const negMatch =
+      block.match(/Negative\s*Marks\s*[:\s]*[–—−-]\s*(\d+)/i) ||
+      block.match(/[–—−-]\s*([12])\s*(?:In\s*all|If|mark|for)/i);
+    if (negMatch) {
+      neg = -parseInt(negMatch[1], 10) || 0;
+    } else if (
+      /No\s*Negative|Zero\s*Marks\s*[:\s]*0\b|Zero\s*Marks\s*in\s*all\s*other|Negative\s*Marks\s*[:\s]*0\b/i.test(
+        block
+      )
+    ) {
       neg = 0;
-    } else {
-      const negMatch = block.match(/Negative\s*Marks\s*[:\s]*(-\s*\d+)/i) || block.match(/(-\s*[12])\s*(?:In\s*all|If|mark|for)/i);
-      if (negMatch) {
-        neg = parseInt(negMatch[1].replace(/\s+/g, ''), 10);
-      }
     }
 
     const partial: 'JEE_ADV_PARTIAL' | 'NONE' =

@@ -17,6 +17,7 @@ import {
 } from '../services/dbService';
 import {
   extractAnswerKeyFromSolutions,
+  formatGeminiError,
   parseAnswerKeyText,
   DEFAULT_MODEL,
 } from '../services/geminiService';
@@ -137,8 +138,7 @@ export default function PreTestReview() {
         );
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setAiFixStatus(`⚠ AI recovery failed: ${msg}`);
+      setAiFixStatus(`⚠ ${formatGeminiError(err)}`);
     } finally {
       setAiFixing(false);
     }

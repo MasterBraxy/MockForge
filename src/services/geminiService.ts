@@ -34,10 +34,22 @@ export interface GeminiCallExecutionOptions {
 
 export function isRetryableError(err: unknown): boolean {
   if (!err) return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  // Daily quota exhaustion ("PerDay") will not recover in seconds — fail fast instead of burning 30s
+  if (/PerDay|GenerateRequestsPerDay/i.test(msg)) return false;
   const status = (err as any)?.status || (err as any)?.code || (err as any)?.error?.code;
   if (status === 429 || status === 503) return true;
-  const msg = err instanceof Error ? err.message : String(err);
   return /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|rate limit|quota|busy|overloaded|try again later/i.test(msg);
+}
+
+export function formatGeminiError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/PerDay|GenerateRequestsPerDay|RESOURCE_EXHAUSTED|429/i.test(raw)) {
+    const retryMatch = raw.match(/retry in\s*([^\s."']+)/i);
+    const waitNote = retryMatch ? ` Retry after ${retryMatch[1]}.` : '';
+    return `Gemini API free-tier quota exceeded (20 requests/day limit).${waitNote} Offline cropping and the manual Re-Crop tool still work with zero limits.`;
+  }
+  return raw;
 }
 
 export async function executeGeminiWithRetry<T>(
