@@ -543,7 +543,7 @@ async function canvasToBase64(canvas: HTMLCanvasElement): Promise<string> {
   });
 }
 
-// ---- First-Principles Conceptual Hint Generator ----
+// ---- AI Step-by-Step Solution Generator ----
 export async function generateConceptualHint(
   apiKey: string,
   questionBlob: Blob,
@@ -565,16 +565,16 @@ export async function generateConceptualHint(
   });
 
   const mimeType = questionBlob.type || 'image/webp';
-  const prompt = `You are a JEE Physics/Chemistry/Mathematics mentor helping a student understand Question ${qNum} from first principles.
-${officialAnswer ? `The official answer is: ${officialAnswer}.` : ''}
+  const prompt = `You are a JEE Physics/Chemistry/Mathematics mentor writing a complete, crystal-clear solution for Question ${qNum}.
+${officialAnswer ? `The official answer key is: ${officialAnswer}.` : ''}
 
-Provide a clear, structured **step-by-step conceptual solution & hint** (use clean Markdown headings/bullets and standard LaTeX math delimiters \`$...$\` for inline math or \`$$...$$\` for display equations):
+Provide a complete **step-by-step solution** (use clean Markdown headings/bullets and standard LaTeX math delimiters \`$...$\` for inline math or \`$$...$$\` for display equations):
 1. **Core Principle / Law:** Name the exact fundamental law, theorem, or reaction mechanism involved.
-2. **Starting Setup & Key Equation:** Show the governing formula, conservation law, or boundary condition to set up first.
-3. **Common Trap:** Warn about the most frequent sign, unit, or edge-case mistake students make here.
-4. **Solution Walkthrough / Nudge:** Show the key steps cleanly leading to the final result.
+2. **Starting Setup & Key Equation:** Show the governing formula, conservation law, or boundary condition.
+3. **Step-by-Step Solution:** Walk through every algebraic or conceptual step cleanly to arrive at the final answer${officialAnswer ? ` (${officialAnswer})` : ''}.
+4. **Common Trap:** Briefly warn about the most frequent sign, unit, or conceptual mistake students make here.
 
-Keep it concise, accurate, and easy to read.`;
+Keep it well-structured, accurate, and easy to follow.`;
 
   const response = await executeGeminiWithRetry(
     async (activeModel) => {
@@ -599,5 +599,5 @@ Keep it concise, accurate, and easy to read.`;
     }
   );
 
-  return response.text?.trim() || 'Could not generate a hint for this question.';
+  return response.text?.trim() || 'Could not generate a solution for this question.';
 }

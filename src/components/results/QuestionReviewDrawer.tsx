@@ -222,8 +222,8 @@ export default function QuestionReviewDrawer({
         'Offline First-Principles Review Checklist:\n' +
           '• Re-read the question stem for limiting conditions, units, and sign conventions.\n' +
           '• Check whether energy, momentum, charge, or mass conservation applies.\n' +
-          '• For MCQ/Multi-correct, verify boundary cases (x → 0, x → ∞, θ = 0°/90°).\n' +
-          '• Optional: Add a Gemini API key in Navbar Settings to generate custom AI hints.'
+          '• For MCQ/Multi-correct, verify boundary cases ($x \\to 0$, $x \\to \\infty$, $\\theta = 0^\\circ / 90^\\circ$).\n' +
+          '• Optional: Add a Gemini API key in Navbar Settings to generate full AI solutions.'
       );
       return;
     }
@@ -555,7 +555,7 @@ export default function QuestionReviewDrawer({
               {hintLoading
                 ? '⏳ Generating…'
                 : geminiApiKey.trim()
-                ? '✨ AI Solution Hint'
+                ? '✨ AI Solution'
                 : '🧠 First-Principles Checklist'}
             </button>
           </div>

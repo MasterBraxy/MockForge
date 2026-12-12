@@ -231,7 +231,7 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
 
               <div>
                 <label className="block text-xs font-semibold text-exam-muted uppercase tracking-wide mb-1.5">
-                  Gemini API Key (optional: phone photos & AI hints)
+                  Gemini API Key (optional: phone photos & AI solutions)
                 </label>
                 <input
                   type="password"
