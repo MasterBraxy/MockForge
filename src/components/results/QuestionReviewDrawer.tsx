@@ -16,6 +16,7 @@ import {
 import { getQuestionImage } from '../../services/dbService';
 import { formatGeminiError, generateConceptualHint } from '../../services/geminiService';
 import { formatOptionKeyDisplay, parseOptionKeyTokens } from '../../utils/markingEngine';
+import MathMarkdown from './MathMarkdown';
 
 const MISTAKE_TAGS: Array<{ id: MistakeTag; label: string }> = [
   { id: 'CONCEPT_GAP', label: 'Concept Gap' },
@@ -528,9 +529,7 @@ export default function QuestionReviewDrawer({
                   ↻ Refresh
                 </button>
               </div>
-              <div className="text-xs text-zinc-300 leading-relaxed whitespace-pre-line">
-                {hint}
-              </div>
+              <MathMarkdown content={hint} />
             </div>
           )}
         </div>

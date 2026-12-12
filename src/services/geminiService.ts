@@ -568,13 +568,13 @@ export async function generateConceptualHint(
   const prompt = `You are a JEE Physics/Chemistry/Mathematics mentor helping a student understand Question ${qNum} from first principles.
 ${officialAnswer ? `The official answer is: ${officialAnswer}.` : ''}
 
-Provide a concise, high-clarity **first-principles conceptual hint** (3-5 short bullet points):
+Provide a clear, structured **step-by-step conceptual solution & hint** (use clean Markdown headings/bullets and standard LaTeX math delimiters \`$...$\` for inline math or \`$$...$$\` for display equations):
 1. **Core Principle / Law:** Name the exact fundamental law, theorem, or reaction mechanism involved.
-2. **Starting Setup:** Show the key equation, conservation law, or boundary condition to set up first.
+2. **Starting Setup & Key Equation:** Show the governing formula, conservation law, or boundary condition to set up first.
 3. **Common Trap:** Warn about the most frequent sign, unit, or edge-case mistake students make here.
-4. **Nudge:** Give the next logical step toward the solution without writing a long wall of text.
+4. **Solution Walkthrough / Nudge:** Show the key steps cleanly leading to the final result.
 
-Keep it crisp, encouraging, and easy to read on a phone or laptop.`;
+Keep it concise, accurate, and easy to read.`;
 
   const response = await executeGeminiWithRetry(
     async (activeModel) => {

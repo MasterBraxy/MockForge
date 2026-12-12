@@ -104,3 +104,14 @@ body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* KaTeX math rendering inside dark analytics & solutions */
+.katex-display {
+  margin: 0.45rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.2rem 0;
+}
+.katex {
+  font-size: 1.03em;
+}
