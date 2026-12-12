@@ -589,6 +589,7 @@ export default function ExamView() {
     setSubmitStep('NONE');
     const submittedSession = finalizeSessionForSubmit(session, Date.now());
     await saveSession(submittedSession);
+    dispatch({ type: 'SET_SESSION', session: submittedSession });
 
     const savedKey = await getAnswerKey(paper.id);
     if (savedKey && savedKey.entries.length > 0) {
@@ -597,7 +598,8 @@ export default function ExamView() {
         paper.id,
         submittedSession.questions,
         savedKey.entries,
-        paper
+        paper,
+        submittedSession.visitLog
       );
       await saveResult(result);
       dispatch({ type: 'SUBMIT_EXAM' });

@@ -6,7 +6,7 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
-import { useAppContext } from '../context/AppContext';
+import { useAppContext, createExamSession } from '../context/AppContext';
 import {
   getResultsByPaper,
   getSolutionPdf,
@@ -17,6 +17,8 @@ import {
   getAllSessions,
   getAnswerKey,
   saveResult,
+  saveSession,
+  deleteActiveSessionsForPaper,
 } from '../services/dbService';
 import {
   evaluateFullTest,
@@ -43,8 +45,27 @@ import {
   TimePerQuestionCard,
 } from '../components/results/TimeAnalysisPanel';
 import UpdateAnswerKeyModal from '../components/results/UpdateAnswerKeyModal';
+import ChapterReportsView from '../components/results/ChapterReportsView';
+import ScorePotentialView from '../components/results/ScorePotentialView';
+import InsightsView from '../components/results/InsightsView';
+import {
+  QuestionJourneyView,
+  ScoreProgressView,
+  SubjectJourneyView,
+} from '../components/results/JourneyViews';
 
-type AnalysisTab = 'overview' | 'review' | 'subjects' | 'time' | 'bookmarks';
+type AnalysisTab =
+  | 'overview'
+  | 'review'
+  | 'subjects'
+  | 'chapters'
+  | 'potential'
+  | 'insights'
+  | 'time'
+  | 'progress'
+  | 'qjourney'
+  | 'sjourney'
+  | 'bookmarks';
 type ReviewFilter = 'all' | 'correct' | 'partial' | 'incorrect' | 'unattempted';
 
 function titleCase(str: string): string {
@@ -357,17 +378,22 @@ export default function ResultsView() {
         return;
       }
 
+      const visitLog = savedSession?.visitLog ?? result.visitLog;
       const freshEval = evaluateFullTest(
         result.sessionId,
         paper.id,
         qStates,
         keyEntries,
-        latestPaper
+        latestPaper,
+        visitLog
       );
       const updatedResult: TestResult = {
         ...freshEval,
         id: result.id,
         submittedAt: result.submittedAt,
+        visitLog,
+        answerChangesByQ: freshEval.answerChangesByQ ?? result.answerChangesByQ,
+        revisitsByQ: freshEval.revisitsByQ ?? result.revisitsByQ,
       };
       await saveResult(updatedResult);
       const oldScore = result.totalScore;
@@ -463,6 +489,18 @@ export default function ResultsView() {
       ? result.questions.find((q) => q.qNum === drawerQNum) ?? null
       : null;
 
+  const handleReattemptTest = async () => {
+    if (!confirm(`Start a fresh attempt for "${paper.title}"? Your previous scorecard will remain saved.`)) {
+      return;
+    }
+    await deleteActiveSessionsForPaper(paper.id);
+    const freshSession = createExamSession(paper);
+    await saveSession(freshSession);
+    dispatch({ type: 'SET_PAPER', paper });
+    dispatch({ type: 'SET_SESSION', session: freshSession });
+    dispatch({ type: 'SET_VIEW', view: 'EXAM' });
+  };
+
   const navItems: Array<{
     group?: string;
     id: AnalysisTab;
@@ -472,14 +510,20 @@ export default function ResultsView() {
     { id: 'overview', label: 'Overview' },
     { id: 'review', label: 'Review Exam' },
     { group: 'PERFORMANCE', id: 'subjects', label: 'Subject Stats' },
-    { id: 'time', label: 'Time Analysis' },
+    { id: 'chapters', label: 'Chapter Reports' },
+    { id: 'potential', label: 'Score Potential' },
+    { id: 'insights', label: 'Insights' },
+    { group: 'TIME & PROGRESS', id: 'time', label: 'Time Analysis' },
+    { id: 'progress', label: 'Score Progress' },
+    { id: 'qjourney', label: 'Question Journey' },
+    { id: 'sjourney', label: 'Subject Journey' },
     { id: 'bookmarks', label: 'Bookmarks & Notes', badge: bookmarkCount },
   ];
 
   return (
     <div className="min-h-screen bg-[#06070A] text-zinc-100 flex flex-col lg:flex-row">
       {/* ================= LEFT ANALYTICS SIDEBAR ================= */}
-      <aside className="lg:w-60 xl:w-64 bg-[#090B0F] border-b lg:border-b-0 lg:border-r border-zinc-800/80 flex flex-col justify-between flex-shrink-0">
+      <aside className="print-hide lg:w-60 xl:w-64 bg-[#090B0F] border-b lg:border-b-0 lg:border-r border-zinc-800/80 flex flex-col justify-between flex-shrink-0">
         <div>
           {/* Brand Title */}
           <div className="px-5 py-4 border-b border-zinc-800/80 flex items-center justify-between gap-2">
@@ -540,11 +584,25 @@ export default function ResultsView() {
           </nav>
         </div>
 
-        {/* Bottom Direct Navigation (Honors Back to Home requirement) */}
-        <div className="hidden lg:block p-3 border-t border-zinc-800/80 space-y-2">
+        {/* Bottom Direct Navigation & Quick Actions */}
+        <div className="hidden lg:block p-3 border-t border-zinc-800/80 space-y-1.5">
           <div className="px-2 pb-1 text-[11px] text-zinc-500 truncate" title={paper.title}>
             {paper.title}
           </div>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="w-full px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-zinc-300 transition-colors text-left"
+          >
+            ⬇ Download PDF Report
+          </button>
+          <button
+            type="button"
+            onClick={handleReattemptTest}
+            className="w-full px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-zinc-300 transition-colors text-left"
+          >
+            ↻ Reattempt Test
+          </button>
           <button
             type="button"
             onClick={() => dispatch({ type: 'SET_VIEW', view: 'TESTS' })}
@@ -918,13 +976,70 @@ export default function ResultsView() {
             </div>
           )}
 
-          {/* ============ TAB 3: TIME ANALYSIS ============ */}
+          {/* ============ TAB 3: CHAPTER REPORTS ============ */}
+          {activeTab === 'chapters' && (
+            <ChapterReportsView
+              result={result}
+              paper={paper}
+              geminiApiKey={state.settings.geminiApiKey}
+              defaultModel={state.settings.defaultModel}
+              fallbackModel={state.settings.fallbackModel}
+              onPaperUpdated={(updated) => {
+                setPaper(updated);
+                dispatch({ type: 'SET_PAPER', paper: updated });
+                refreshPapers();
+              }}
+              onSelectQuestion={(qn) => setDrawerQNum(qn)}
+            />
+          )}
+
+          {/* ============ TAB 4: SCORE POTENTIAL ============ */}
+          {activeTab === 'potential' && (
+            <ScorePotentialView
+              result={result}
+              paper={paper}
+              onSelectQuestion={(qn) => setDrawerQNum(qn)}
+            />
+          )}
+
+          {/* ============ TAB 5: INSIGHTS & PACING ============ */}
+          {activeTab === 'insights' && (
+            <InsightsView
+              result={result}
+              paper={paper}
+              onSelectQuestion={(qn) => setDrawerQNum(qn)}
+            />
+          )}
+
+          {/* ============ TAB 6: TIME ANALYSIS & MATRIX ============ */}
           {activeTab === 'time' && (
             <TimeAnalysisView
               result={result}
               paper={paper}
               onSelectQuestion={(qn) => setDrawerQNum(qn)}
               onOpenGraph={() => setShowExpandedGraph(true)}
+            />
+          )}
+
+          {/* ============ TAB 7: SCORE PROGRESS ============ */}
+          {activeTab === 'progress' && (
+            <ScoreProgressView currentResult={result} currentPaper={paper} />
+          )}
+
+          {/* ============ TAB 8: QUESTION JOURNEY ============ */}
+          {activeTab === 'qjourney' && (
+            <QuestionJourneyView
+              result={result}
+              onSelectQuestion={(qn) => setDrawerQNum(qn)}
+            />
+          )}
+
+          {/* ============ TAB 9: SUBJECT JOURNEY ============ */}
+          {activeTab === 'sjourney' && (
+            <SubjectJourneyView
+              result={result}
+              paper={paper}
+              onSelectQuestion={(qn) => setDrawerQNum(qn)}
             />
           )}
 
@@ -1089,6 +1204,9 @@ export default function ResultsView() {
           defaultModel={state.settings.defaultModel}
           fallbackModel={state.settings.fallbackModel}
           noteRecord={notesMap.get(drawerQuestion.qNum)}
+          visitEvents={(result.visitLog ?? []).filter(
+            (ev) => ev.qNum === drawerQuestion.qNum
+          )}
           onSaveNote={handleSaveNote}
           canPrev={drawerQuestion.qNum > 1}
           canNext={drawerQuestion.qNum < totalQ}

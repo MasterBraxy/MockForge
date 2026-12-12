@@ -31,6 +31,7 @@ import {
   pauseExamSession,
   resumeExamSession,
   switchActiveQuestion,
+  updateQuestionInSession,
 } from '../utils/examTimer';
 
 // ---- State Shape ----
@@ -108,12 +109,9 @@ function reducer(state: AppState, action: Action): AppState {
 
     case 'UPDATE_QUESTION': {
       if (!state.activeSession) return state;
-      const updated = state.activeSession.questions.map((q) =>
-        q.qNum === action.qState.qNum ? action.qState : q
-      );
       return {
         ...state,
-        activeSession: { ...state.activeSession, questions: updated },
+        activeSession: updateQuestionInSession(state.activeSession, action.qState),
       };
     }
 

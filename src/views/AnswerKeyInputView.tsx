@@ -53,7 +53,8 @@ export default function AnswerKeyInputView() {
         paper.id,
         session.questions,
         entries,
-        paper
+        paper,
+        session.visitLog
       );
       await saveResult(result);
       refreshPapers();

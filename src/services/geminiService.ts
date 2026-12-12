@@ -601,3 +601,75 @@ Keep it well-structured, accurate, and easy to follow.`;
 
   return response.text?.trim() || 'Could not generate a solution for this question.';
 }
+
+// ---- Optional 1-Call AI Chapter Tagger (PDF -> Q# -> Chapter map) ----
+export async function autoTagChaptersWithAi(
+  apiKey: string,
+  pdfBlob: Blob,
+  paper: PaperMetadata,
+  model = DEFAULT_MODEL,
+  fallbackModel?: string,
+  onStatusUpdate?: (msg: string) => void
+): Promise<Record<number, string>> {
+  const ai = getClient(apiKey);
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const res = String(reader.result || '');
+      resolve(res.split(',')[1] || '');
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(pdfBlob);
+  });
+
+  const subjectHints = paper.subjects
+    .map((s) => `${s.name} (Q${s.questionRange.start}-Q${s.questionRange.end})`)
+    .join(', ');
+  const topicHint = paper.topicsCovered
+    ? `\nTopics metadata found on cover page: ${JSON.stringify(paper.topicsCovered)}`
+    : '';
+
+  const prompt = `Classify every question from Q1 to Q${paper.totalQuestions} in this JEE exam PDF into its standard JEE / NCERT chapter name (in concise Title Case or UPPER CASE, e.g. "Electrostatics", "Chemical Bonding", "Quadratic Equations").
+Subject ranges: ${subjectHints}.${topicHint}
+
+Return strictly valid JSON mapping question numbers as string keys to concise chapter names, e.g.:
+{"1": "Units and Dimensions", "2": "Kinematics", ...}`;
+
+  const response = await executeGeminiWithRetry(
+    async (activeModel) => {
+      return await ai.models.generateContent({
+        model: activeModel,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType: 'application/pdf', data: base64 } },
+              { text: prompt },
+            ],
+          },
+        ],
+        config: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+        },
+      });
+    },
+    {
+      primaryModel: model,
+      fallbackModel,
+      onStatusUpdate,
+    }
+  );
+
+  const rawText = response.text?.trim() || '{}';
+  const cleaned = rawText.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
+  const parsed = JSON.parse(cleaned) as Record<string, string>;
+  const out: Record<number, string> = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    const qNum = parseInt(k, 10);
+    if (!isNaN(qNum) && qNum >= 1 && qNum <= paper.totalQuestions && typeof v === 'string' && v.trim()) {
+      out[qNum] = v.trim();
+    }
+  }
+  return out;
+}

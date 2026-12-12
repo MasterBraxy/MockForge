@@ -4,9 +4,10 @@
 // Official Solution PDF shortcut, and Optional AI Conceptual Hint
 // ============================================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   AnswerKeyValue,
+  ExamVisitEvent,
   MistakeTag,
   PaperMetadata,
   QuestionNote,
@@ -16,6 +17,7 @@ import {
 import { getQuestionImage } from '../../services/dbService';
 import { formatGeminiError, generateConceptualHint } from '../../services/geminiService';
 import { formatOptionKeyDisplay, parseOptionKeyTokens } from '../../utils/markingEngine';
+import { getSpeedAccuracyTag, getTargetTimeMs } from '../../utils/testAnalytics';
 import MathMarkdown from './MathMarkdown';
 
 const MISTAKE_TAGS: Array<{ id: MistakeTag; label: string }> = [
@@ -72,6 +74,7 @@ interface QuestionReviewDrawerProps {
   defaultModel: string;
   fallbackModel?: string;
   noteRecord?: QuestionNote;
+  visitEvents?: ExamVisitEvent[];
   onSaveNote: (note: QuestionNote) => void;
   onPrev: () => void;
   onNext: () => void;
@@ -90,6 +93,7 @@ export default function QuestionReviewDrawer({
   defaultModel,
   fallbackModel,
   noteRecord,
+  visitEvents = [],
   onSaveNote,
   onPrev,
   onNext,
@@ -104,6 +108,7 @@ export default function QuestionReviewDrawer({
   const [hint, setHint] = useState<string | null>(null);
   const [hintLoading, setHintLoading] = useState(false);
   const [localNote, setLocalNote] = useState(noteRecord?.note ?? '');
+  const journeyStripRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setLocalNote(noteRecord?.note ?? '');
@@ -156,6 +161,19 @@ export default function QuestionReviewDrawer({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose, onPrev, onNext, canPrev, canNext]);
 
+  const targetMs = getTargetTimeMs(paper);
+  const speedTag = getSpeedAccuracyTag(qResult, targetMs);
+  const chapterTag = paper.questionChapters?.[qResult.qNum];
+  const speedBadgeCls =
+    speedTag.tone === 'emerald'
+      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+      : speedTag.tone === 'sky'
+      ? 'bg-sky-500/10 text-sky-300 border-sky-500/30'
+      : speedTag.tone === 'amber'
+      ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+      : speedTag.tone === 'rose'
+      ? 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+      : 'bg-zinc-900 text-zinc-400 border-zinc-800';
   const meta = getQuestionSectionMeta(qResult.qNum, paper);
   const officialLetters =
     meta.type !== 'NUMERICAL' ? parseOptionKeyTokens(qResult.officialAnswer) : [];
@@ -308,8 +326,20 @@ export default function QuestionReviewDrawer({
                 {qResult.status} ({qResult.marksAwarded > 0 ? '+' : ''}
                 {qResult.marksAwarded})
               </span>
-              <span className="px-2.5 py-1 rounded-md bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 font-mono">
-                ⏱ {formatTimeShort(qResult.timeSpentMs)}
+              <span className={`px-2.5 py-1 rounded-md border text-xs font-semibold ${speedBadgeCls}`}>
+                {speedTag.label}
+              </span>
+              <span
+                className="px-2.5 py-1 rounded-md bg-zinc-900 border border-zinc-800 text-xs font-mono"
+                title="Time spent vs target time per question"
+              >
+                <span className="text-zinc-200 font-bold">
+                  ⏱ {formatTimeShort(qResult.timeSpentMs)}
+                </span>{' '}
+                <span className="text-zinc-500">/</span>{' '}
+                <span className="text-sky-400 font-semibold">
+                  {formatTimeShort(targetMs)}
+                </span>
               </span>
             </div>
 
@@ -327,7 +357,9 @@ export default function QuestionReviewDrawer({
             <div className="text-xs font-semibold tracking-wide">
               <span className="text-sky-400 uppercase">{meta.subject}</span>
               <span className="text-zinc-600 mx-1.5">/</span>
-              <span className="text-zinc-300">{meta.section}</span>
+              <span className="text-zinc-300">
+                {chapterTag ? chapterTag : meta.section}
+              </span>
               <span className="text-zinc-600 mx-1.5">/</span>
               <span className="text-zinc-500">
                 {meta.type.replace(/_/g, ' ')}
@@ -532,6 +564,110 @@ export default function QuestionReviewDrawer({
               <MathMarkdown content={hint} />
             </div>
           )}
+
+          {/* Question Visit Timeline matching Image 6 */}
+          <div className="rounded-xl bg-[#10131C] border border-zinc-800 p-4 space-y-3">
+            <div className="text-xs font-bold text-zinc-200">
+              Question Journey
+            </div>
+            {visitEvents.length === 0 ? (
+              <div className="text-[11px] text-zinc-500">
+                Visit-by-visit timestamps are recorded on exams taken/resumed after this update.
+              </div>
+            ) : (
+              <>
+                <div
+                  ref={journeyStripRef}
+                  className="flex items-start gap-3 overflow-x-auto pb-2"
+                >
+                  {visitEvents.map((ev, idx) => {
+                    const timeStr = new Date(ev.enteredAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+                    const nodes: Array<{
+                      icon: string;
+                      tone: string;
+                      title: string;
+                      sub?: string;
+                    }> = [
+                      {
+                        icon: '👁',
+                        tone: 'bg-zinc-900 border-zinc-700 text-zinc-300',
+                        title: idx === 0 ? 'Opened the Qs' : 'Reopened the Qs',
+                        sub: `${timeStr} · Spent ${formatTimeShort(ev.durationMs)}`,
+                      },
+                    ];
+
+                    if (ev.answerSnapshot) {
+                      nodes.push({
+                        icon: '✓',
+                        tone: 'bg-blue-600 border-blue-400 text-white',
+                        title: `Submitted ${ev.answerSnapshot}`,
+                        sub: timeStr,
+                      });
+                    } else if (ev.wasMarkedForReview) {
+                      nodes.push({
+                        icon: '⚑',
+                        tone: 'bg-amber-600 border-amber-400 text-white',
+                        title: 'Marked for Review',
+                        sub: timeStr,
+                      });
+                    }
+
+                    return nodes.map((node, nIdx) => (
+                      <React.Fragment key={`${idx}-${nIdx}`}>
+                        <div className="flex flex-col items-center text-center min-w-[96px] flex-shrink-0 space-y-1.5">
+                          <span
+                            className={`w-9 h-9 rounded-full border flex items-center justify-center text-xs ${node.tone}`}
+                          >
+                            {node.icon}
+                          </span>
+                          <div className="text-[11px] font-semibold text-zinc-200 leading-tight">
+                            {node.title}
+                          </div>
+                          {node.sub && (
+                            <div className="text-[10px] text-zinc-500 leading-tight">
+                              {node.sub}
+                            </div>
+                          )}
+                        </div>
+                        {!(idx === visitEvents.length - 1 && nIdx === nodes.length - 1) && (
+                          <span className="text-zinc-600 pt-2.5 text-xs flex-shrink-0">
+                            ›
+                          </span>
+                        )}
+                      </React.Fragment>
+                    ));
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] pt-1 border-t border-zinc-800/70">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      journeyStripRef.current?.scrollBy({ left: -200, behavior: 'smooth' })
+                    }
+                    className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white"
+                  >
+                    ‹ Scroll Left
+                  </button>
+                  <span className="text-zinc-500 hidden sm:inline">
+                    Horizontal timeline
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      journeyStripRef.current?.scrollBy({ left: 200, behavior: 'smooth' })
+                    }
+                    className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white"
+                  >
+                    Scroll Right ›
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
         {/* Sticky Bottom Drawer Action Strip matching Images 9 & 10 */}

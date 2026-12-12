@@ -115,3 +115,9 @@ body {
 .katex {
   font-size: 1.03em;
 }
+
+@media print {
+  .print-hide {
+    display: none !important;
+  }
+}

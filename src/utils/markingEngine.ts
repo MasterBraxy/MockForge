@@ -16,6 +16,7 @@ import {
   TestResult,
   UserResponse,
   PartialMarkingMode,
+  ExamVisitEvent,
 } from '../types';
 
 // ---- Option Token Helpers (A/B/C/D <-> 1/2/3/4 equivalence) ----
@@ -404,7 +405,8 @@ export function evaluateFullTest(
   paperId: string,
   questions: QuestionState[],
   keyEntries: AnswerKeyEntry[],
-  metadata: PaperMetadata
+  metadata: PaperMetadata,
+  visitLog?: ExamVisitEvent[]
 ): TestResult {
   const keyMap = new Map(keyEntries.map((e) => [e.qNum, e]));
 
@@ -474,6 +476,13 @@ export function evaluateFullTest(
   const unattempted = questionResults.filter((r) => r.status === 'UNATTEMPTED').length;
   const attempted = correct + partial + incorrect;
 
+  const answerChangesByQ: Record<number, number> = {};
+  const revisitsByQ: Record<number, number> = {};
+  for (const q of questions) {
+    if (q.answerChanges !== undefined) answerChangesByQ[q.qNum] = q.answerChanges;
+    if (q.revisitCount !== undefined) revisitsByQ[q.qNum] = q.revisitCount;
+  }
+
   return {
     id: `result-${Date.now()}`,
     paperId,
@@ -491,5 +500,8 @@ export function evaluateFullTest(
     totalTimeMs: questions.reduce((s, q) => s + q.timeSpentMs, 0),
     subjects: subjectResults,
     questions: questionResults,
+    visitLog,
+    answerChangesByQ: Object.keys(answerChangesByQ).length > 0 ? answerChangesByQ : undefined,
+    revisitsByQ: Object.keys(revisitsByQ).length > 0 ? revisitsByQ : undefined,
   };
 }

@@ -55,6 +55,7 @@ export interface PaperMetadata {
   subjects: SubjectInfo[];
   constantsPageIndex?: number; // 0-based PDF page
   topicsCovered?: Record<string, string[]>; // subject -> topics
+  questionChapters?: Record<number, string>; // qNum -> chapter name
   createdAt?: number; // Date.now() when added to database
   scheduledFor?: string; // Optional YYYY-MM-DD date for upcoming papers
   paperStatus?: PaperLibraryStatus; // 'READY' | 'UPCOMING'
@@ -86,6 +87,20 @@ export interface QuestionState {
   response?: UserResponse;
   timeSpentMs: number; // milliseconds spent viewing this question
   lastViewedAt?: number; // Date.now() when focus switched to this question
+  answerChanges?: number; // count of distinct response edits
+  revisitCount?: number; // count of visits to this question
+}
+
+export interface ExamVisitEvent {
+  qNum: number;
+  subjectName: string;
+  enteredAt: number; // wall-clock Date.now()
+  leftAt?: number; // wall-clock Date.now()
+  elapsedExamMs: number; // active exam ms at entry (excluding pauses)
+  durationMs: number;
+  outcomeAction?: 'OPENED' | 'ANSWERED' | 'CLEARED' | 'MARKED_REVIEW' | 'SKIPPED';
+  answerSnapshot?: string;
+  wasMarkedForReview?: boolean;
 }
 
 export interface ExamSession {
@@ -100,6 +115,7 @@ export interface ExamSession {
   questions: QuestionState[]; // indexed by qNum-1
   activeQNum: number;
   activeSubjectName: string;
+  visitLog?: ExamVisitEvent[];
 }
 
 export type MistakeTag =
@@ -188,6 +204,9 @@ export interface TestResult {
   totalTimeMs: number;
   subjects: SubjectResult[];
   questions: QuestionResult[];
+  visitLog?: ExamVisitEvent[];
+  answerChangesByQ?: Record<number, number>;
+  revisitsByQ?: Record<number, number>;
 }
 
 // ----- UI/App State -----

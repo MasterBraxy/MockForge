@@ -2,9 +2,14 @@
 // Time Per Question Chart, Expanded Graph Modal & Time Analysis
 // ============================================================
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { PaperMetadata, QuestionResult, TestResult } from '../../types';
+import { computeSpeedAccuracyMatrix } from '../../utils/testAnalytics';
 import { formatTimeShort } from './QuestionReviewDrawer';
+
+function titleCase(str: string): string {
+  return str.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 function getBarColorClass(status: QuestionResult['status']): string {
   switch (status) {
@@ -218,6 +223,13 @@ export function TimeAnalysisView({
   onSelectQuestion: (qNum: number) => void;
   onOpenGraph: () => void;
 }) {
+  const [matrixSubject, setMatrixSubject] = useState<string>('ALL');
+
+  const matrix = useMemo(
+    () => computeSpeedAccuracyMatrix(result, paper, matrixSubject),
+    [result, paper, matrixSubject]
+  );
+
   const timeOnCorrect = result.questions
     .filter((q) => q.status === 'CORRECT' || q.status === 'BONUS')
     .reduce((s, q) => s + q.timeSpentMs, 0);
@@ -229,6 +241,10 @@ export function TimeAnalysisView({
     .reduce((s, q) => s + q.timeSpentMs, 0);
 
   const totalMeasuredMs = Math.max(1, timeOnCorrect + timeOnIncorrect + timeOnSkipped);
+  const avgMsPerQ =
+    result.questions.length > 0
+      ? Math.round(result.totalTimeMs / result.questions.length)
+      : 0;
   const slowest = [...result.questions]
     .sort((a, b) => b.timeSpentMs - a.timeSpentMs)
     .slice(0, 8);
@@ -238,12 +254,57 @@ export function TimeAnalysisView({
       (s) => qNum >= s.questionRange.start && qNum <= s.questionRange.end
     )?.name ?? 'GENERAL';
 
+  const matrixCells: Array<{
+    title: string;
+    sub: string;
+    list: QuestionResult[];
+    accent: 'emerald' | 'sky' | 'blue' | 'rose' | 'amber';
+  }> = [
+    {
+      title: 'Fast & Correct',
+      sub: 'Answered faster than target time',
+      list: matrix.fastCorrect,
+      accent: 'emerald',
+    },
+    {
+      title: 'At Par & Correct',
+      sub: 'Answered within target window',
+      list: matrix.atParCorrect,
+      accent: 'sky',
+    },
+    {
+      title: 'Slow & Correct',
+      sub: 'Slower than target time',
+      list: matrix.slowCorrect,
+      accent: 'blue',
+    },
+    {
+      title: 'Fast & Incorrect',
+      sub: 'Rushed error (faster than target time)',
+      list: matrix.fastIncorrect,
+      accent: 'rose',
+    },
+    {
+      title: 'At Par & Incorrect',
+      sub: 'Standard error within target window',
+      list: matrix.atParIncorrect,
+      accent: 'rose',
+    },
+    {
+      title: 'Slow & Incorrect',
+      sub: 'Time trap (slower than target time)',
+      list: matrix.slowIncorrect,
+      accent: 'amber',
+    },
+  ];
+
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-xl font-bold text-white">Time Analysis</h2>
         <p className="text-xs text-zinc-500 mt-0.5">
-          Track pacing across questions and spot time sinks on wrong or skipped attempts
+          Avg Time: <strong className="text-zinc-200">{formatTimeShort(avgMsPerQ)}/Q</strong> ·
+          Target Par: <strong className="text-zinc-200">{formatTimeShort(matrix.targetTimeMs)}/Q</strong>
         </p>
       </div>
 
@@ -285,6 +346,127 @@ export function TimeAnalysisView({
         onSelectQuestion={onSelectQuestion}
         onOpenGraph={onOpenGraph}
       />
+
+      {/* 6-Cell Speed & Accuracy Matrix matching Image 7 */}
+      <div className="rounded-2xl bg-[#0D0F14] border border-zinc-800/90 p-5 space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-white">
+              Speed &amp; Accuracy Matrix
+            </h3>
+            <p className="text-[11px] text-zinc-500">
+              Classified vs target {formatTimeShort(matrix.targetTimeMs)}/Q (click any question tile to inspect)
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {['ALL', ...paper.subjects.map((s) => s.name)].map((sc) => (
+              <button
+                key={sc}
+                type="button"
+                onClick={() => setMatrixSubject(sc)}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                  matrixSubject === sc
+                    ? 'bg-zinc-200 text-zinc-950 border-white'
+                    : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-white'
+                }`}
+              >
+                {sc === 'ALL' ? 'All Subjects' : titleCase(sc)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+          {matrixCells.map((cell) => {
+            const tileCls =
+              cell.accent === 'emerald'
+                ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300'
+                : cell.accent === 'sky'
+                ? 'bg-teal-950/70 border-teal-500/40 text-teal-300'
+                : cell.accent === 'blue'
+                ? 'bg-sky-950/70 border-sky-500/40 text-sky-300'
+                : cell.accent === 'amber'
+                ? 'bg-rose-950/70 border-amber-500/40 text-rose-300'
+                : 'bg-rose-950/70 border-rose-500/40 text-rose-300';
+
+            const titleColor =
+              cell.accent === 'emerald'
+                ? 'text-emerald-400'
+                : cell.accent === 'sky'
+                ? 'text-teal-400'
+                : cell.accent === 'blue'
+                ? 'text-sky-400'
+                : cell.accent === 'amber'
+                ? 'text-amber-400'
+                : 'text-rose-400';
+
+            return (
+              <div
+                key={cell.title}
+                className="rounded-xl bg-[#090B10] border border-zinc-800/80 p-4 flex flex-col justify-between gap-4 min-h-[140px]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className={`text-xs font-bold ${titleColor}`}>
+                      {cell.title}
+                    </div>
+                    <div className="text-[10px] text-zinc-500 mt-0.5">
+                      {cell.sub}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenGraph}
+                    className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[10px] text-zinc-400 hover:text-white"
+                  >
+                    Graph
+                  </button>
+                </div>
+
+                <div className="text-2xl font-black text-white">
+                  {cell.list.length}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {cell.list.length === 0 ? (
+                    <span className="text-[11px] italic text-zinc-600">None</span>
+                  ) : (
+                    cell.list.map((qr) => (
+                      <button
+                        key={qr.qNum}
+                        type="button"
+                        onClick={() => onSelectQuestion(qr.qNum)}
+                        className={`w-7 h-6 rounded border text-[11px] font-mono font-bold transition-transform hover:scale-105 ${tileCls}`}
+                        title={`Q${qr.qNum} · ${formatTimeShort(qr.timeSpentMs)}`}
+                      >
+                        {qr.qNum}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Time Wasted on Wrong Answers banner */}
+        <div className="rounded-xl bg-amber-500/5 border border-amber-500/20 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+          <div className="text-xs text-zinc-300">
+            <span className="text-amber-400 font-bold mr-2">⚠ Time Wasted on Wrong Answers:</span>
+            Incorrect attempts consumed{' '}
+            <strong className="text-amber-300">
+              {formatTimeShort(matrix.totalIncorrectTimeMs)}
+            </strong>{' '}
+            — {matrix.wrongTimeSharePct}% of scoped exam time
+            {matrix.slowIncorrectTimeMs > 0 &&
+              ` (${formatTimeShort(matrix.slowIncorrectTimeMs)} in Slow & Incorrect time traps)`}
+          </div>
+          <span className="font-mono text-base font-extrabold text-amber-400">
+            {formatTimeShort(matrix.totalIncorrectTimeMs)}
+          </span>
+        </div>
+      </div>
 
       {/* Slowest Questions */}
       <div className="rounded-2xl bg-[#0D0F14] border border-zinc-800 overflow-hidden">
