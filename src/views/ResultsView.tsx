@@ -523,10 +523,10 @@ export default function ResultsView() {
   return (
     <div className="min-h-screen bg-[#06070A] text-zinc-100 flex flex-col lg:flex-row">
       {/* ================= LEFT ANALYTICS SIDEBAR ================= */}
-      <aside className="print-hide lg:w-60 xl:w-64 bg-[#090B0F] border-b lg:border-b-0 lg:border-r border-zinc-800/80 flex flex-col justify-between flex-shrink-0">
-        <div>
+      <aside className="print-hide sticky top-0 z-30 lg:h-screen lg:w-60 xl:w-64 bg-[#090B0F] border-b lg:border-b-0 lg:border-r border-zinc-800/80 flex flex-col justify-between flex-shrink-0 lg:overflow-hidden">
+        <div className="flex flex-col flex-1 min-h-0">
           {/* Brand Title */}
-          <div className="px-5 py-4 border-b border-zinc-800/80 flex items-center justify-between gap-2">
+          <div className="px-5 py-4 border-b border-zinc-800/80 flex items-center justify-between gap-2 flex-shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-7 h-7 rounded-lg bg-gradient-brand flex items-center justify-center flex-shrink-0 shadow-glow-purple">
                 <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
@@ -552,8 +552,8 @@ export default function ResultsView() {
             </button>
           </div>
 
-          {/* Nav Links (Desktop Vertical, Mobile Horizontal) */}
-          <nav className="p-2.5 flex lg:flex-col gap-1 overflow-x-auto">
+          {/* Nav Links (Desktop Vertical Scrollable, Mobile Horizontal) */}
+          <nav className="p-2.5 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-y-auto flex-1 min-h-0">
             {navItems.map((item) => (
               <React.Fragment key={item.id}>
                 {item.group && (
@@ -563,8 +563,11 @@ export default function ResultsView() {
                 )}
                 <button
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 whitespace-nowrap transition-colors ${
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    window.scrollTo({ top: 0 });
+                  }}
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 whitespace-nowrap transition-colors flex-shrink-0 ${
                     activeTab === item.id
                       ? 'bg-zinc-800/90 text-white border border-zinc-700/70'
                       : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/70 border border-transparent'
@@ -585,7 +588,7 @@ export default function ResultsView() {
         </div>
 
         {/* Bottom Direct Navigation & Quick Actions */}
-        <div className="hidden lg:block p-3 border-t border-zinc-800/80 space-y-1.5">
+        <div className="hidden lg:block p-3 border-t border-zinc-800/80 space-y-1.5 flex-shrink-0">
           <div className="px-2 pb-1 text-[11px] text-zinc-500 truncate" title={paper.title}>
             {paper.title}
           </div>
