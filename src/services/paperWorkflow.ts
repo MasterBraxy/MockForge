@@ -5,7 +5,9 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import { AppSettings, PaperMetadata } from '../types';
-import { slicePDFWithGeminiVision, sliceImagesToQuestions } from './pdfSlicer';
+import { slicePDFWithGeminiVision, sliceImagesToQuestions, recoverMissingQuestionsWithAi } from './pdfSlicer';
+import { UploadPaperPresetId, findRepairTargetQNums } from './localPaperParser';
+export { findRepairTargetQNums };
 import {
   saveConstantsImage,
   savePaper,
@@ -26,6 +28,8 @@ export async function processUploadedFiles(
   settings: AppSettings,
   options: {
     useAiVision: boolean;
+    preferredPresetId?: UploadPaperPresetId;
+    autoFixWithAi?: boolean;
     targetUpcomingPaper?: PaperMetadata;
     destinationAfterSlice?: 'PRE_TEST_REVIEW' | 'TESTS';
   },
@@ -78,6 +82,7 @@ export async function processUploadedFiles(
             model: settings.defaultModel,
             fallbackModel: settings.fallbackModel,
             useAiVision: options.useAiVision,
+            preferredPresetId: options.preferredPresetId,
             onProgress: callbacks.onProgress,
           });
         })()
@@ -94,11 +99,12 @@ export async function processUploadedFiles(
             model: settings.defaultModel,
             fallbackModel: settings.fallbackModel,
             useAiVision: options.useAiVision,
+            preferredPresetId: options.preferredPresetId,
             onProgress: callbacks.onProgress,
           });
         })();
 
-    callbacks.onProgress(90, 'Saving question images to local database…');
+    callbacks.onProgress(86, 'Saving question images to local database…');
     await saveQuestionImagesBatch(paperId, result.slices);
 
     if (result.constantsBlob) {
@@ -117,13 +123,57 @@ export async function processUploadedFiles(
       isStarter: false,
     };
 
-    callbacks.onProgress(95, 'Saving paper to Tests database…');
+    callbacks.onProgress(89, 'Saving paper to Tests database…');
     await savePaper(enrichedMeta);
+
+    // Hybrid Self-Healing: if any questions are missing vs expected preset/total OR flagged,
+    // immediately run targeted page-level Gemini Vision repair right inside upload!
+    let finalSlices = [...result.slices];
+    let autoHealedCount = 0;
+    const repairTargets = findRepairTargetQNums(enrichedMeta.totalQuestions, finalSlices);
+    const shouldAutoHeal =
+      Boolean(pdfFile) &&
+      !options.useAiVision &&
+      options.autoFixWithAi !== false &&
+      Boolean(settings.geminiApiKey?.trim()) &&
+      repairTargets.length > 0;
+
+    if (shouldAutoHeal) {
+      try {
+        callbacks.onProgress(
+          91,
+          `Detected ${repairTargets.length} missing/flagged question(s) — auto-healing targeted pages with AI…`
+        );
+        const healRes = await recoverMissingQuestionsWithAi(
+          enrichedMeta,
+          repairTargets,
+          finalSlices.map((s) => ({ qNum: s.qNum, sourcePages: s.sourcePages })),
+          {
+            apiKey: settings.geminiApiKey.trim(),
+            model: settings.defaultModel,
+            fallbackModel: settings.fallbackModel,
+            onStatus: (msg) => callbacks.onProgress(94, msg),
+          }
+        );
+        if (healRes.recoveredSlices.length > 0) {
+          autoHealedCount = healRes.recoveredSlices.length;
+          const merged = new Map(finalSlices.map((s) => [s.qNum, s]));
+          for (const sl of healRes.recoveredSlices) {
+            merged.set(sl.qNum, { ...sl, isFlagged: false });
+          }
+          finalSlices = Array.from(merged.values()).sort((a, b) => a.qNum - b.qNum);
+        }
+      } catch (healErr) {
+        console.warn('[paperWorkflow] Non-fatal auto-heal error during upload:', healErr);
+      }
+    }
 
     const nextView = options.destinationAfterSlice ?? 'PRE_TEST_REVIEW';
     callbacks.onProgress(
       100,
-      `Done! ${result.slices.length} questions sliced and saved to database.`
+      autoHealedCount > 0
+        ? `Done! ${finalSlices.length}/${enrichedMeta.totalQuestions} questions ready (auto-repaired ${autoHealedCount} via AI).`
+        : `Done! ${finalSlices.length} questions sliced and saved to database.`
     );
 
     setTimeout(() => callbacks.onComplete(enrichedMeta, nextView), 350);

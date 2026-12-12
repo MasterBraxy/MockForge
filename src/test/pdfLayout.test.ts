@@ -6,7 +6,9 @@ import { describe, it, expect } from 'vitest';
 import {
   AnchorCandidate,
   detectContentBottomY,
+  detectPageSectionSplitYs,
   detectTwoColumnFromTextItems,
+  getDominantAnchorStyle,
   isInstructionOrFrontMatterPage,
   isSectionOrSubjectHeaderLine,
   isTrailingPromoLine,
@@ -19,7 +21,7 @@ import {
   parseAnswerKeyItems,
   RawAnswerPdfItem,
 } from '../services/localAnswerKeyParser';
-import { parseLocalPaperInstructions } from '../services/localPaperParser';
+import { findRepairTargetQNums, parseLocalPaperInstructions } from '../services/localPaperParser';
 import { parseAnswerKeyText } from '../services/geminiService';
 
 function makeCandidate(
@@ -133,15 +135,82 @@ describe('detectTwoColumnFromTextItems', () => {
     const res = detectTwoColumnFromTextItems(items, pageW, 740);
     expect(res.isTwoColumn).toBe(false);
   });
+
+  it('keeps staggered-baseline 2-column pages (Q71..73 | Q74..75) split into 2 columns', () => {
+    const pageW = 1480;
+    const items: TextItemBox[] = [
+      // Multi-line section instruction banner + promo footer that should not collapse 2-column layout
+      { x: 140, baselineY: 110, width: 950, height: 18, str: 'SECTION-2 (Numerical Value Type Questions)' },
+      { x: 140, baselineY: 138, width: 1120, height: 18, str: 'This section contains 5 questions. Each question has a numerical answer.' },
+      // Left column Q71, Q72, Q73 at Y = 220, 360, 500
+      { x: 120, baselineY: 220, width: 42, height: 18, str: '71.' },
+      { x: 175, baselineY: 220, width: 490, height: 18, str: 'Find the total number of integers satisfying' },
+      { x: 175, baselineY: 255, width: 450, height: 18, str: 'the logarithmic inequality.' },
+      { x: 120, baselineY: 360, width: 42, height: 18, str: '72.' },
+      { x: 175, baselineY: 360, width: 480, height: 18, str: 'Evaluate the exact integer value of the sum.' },
+      { x: 120, baselineY: 500, width: 42, height: 18, str: '73.' },
+      { x: 175, baselineY: 500, width: 480, height: 18, str: 'Let alpha and beta be distinct prime numbers.' },
+      // Right column Q74, Q75 at staggered Y = 242, 395 (> 8px offset from left column)
+      { x: 760, baselineY: 242, width: 42, height: 18, str: '74.' },
+      { x: 815, baselineY: 242, width: 510, height: 18, str: 'Let S_n denote the sum of first n terms.' },
+      { x: 815, baselineY: 280, width: 460, height: 18, str: 'Then evaluate the maximum value of S_n.' },
+      { x: 760, baselineY: 395, width: 42, height: 18, str: '75.' },
+      { x: 815, baselineY: 395, width: 510, height: 18, str: 'Find the total number of non-negative integers' },
+      { x: 815, baselineY: 432, width: 430, height: 18, str: 'satisfying the given constraints.' },
+      // Centered trailing footer banner
+      { x: 380, baselineY: 900, width: 720, height: 18, str: 'Kindly Share Your Feedback for This Paper' },
+    ];
+
+    const res = detectTwoColumnFromTextItems(items, pageW, 738, true);
+    expect(res.isTwoColumn).toBe(true);
+    expect(res.gutterX).toBeGreaterThanOrEqual(665);
+    expect(res.gutterX).toBeLessThanOrEqual(760);
+  });
+
+  it('never lets gutterX drift past hanging-indent right-column anchors (4., 5.)', () => {
+    const pageW = 1480;
+    const items: TextItemBox[] = [];
+    // Simulate Q1/Q2 on left (ending <= 700) and Q4/Q5 on right with anchor at x=752 + 32px hanging indent to x=798
+    const rightAnchors = [
+      { y: 200, num: '4.', prose: 'Three coplanar vectors have equal magnitude' },
+      { y: 420, num: '5.', prose: 'The system shown is in equilibrium on incline' },
+    ];
+    for (const ra of rightAnchors) {
+      items.push({ x: 110, baselineY: ra.y, width: 560, height: 18, str: '1. A light ring supporting 25 N load' });
+      items.push({ x: 752, baselineY: ra.y, width: 22, height: 18, str: ra.num });
+      items.push({ x: 798, baselineY: ra.y, width: 520, height: 18, str: ra.prose });
+      for (let d = 1; d <= 3; d++) {
+        const yy = ra.y + d * 40;
+        items.push({ x: 150, baselineY: yy, width: 510, height: 18, str: 'Left column wrapped stem or option line' });
+        items.push({ x: 798, baselineY: yy, width: 510, height: 18, str: 'Right column wrapped stem or option line' });
+      }
+    }
+
+    const res = detectTwoColumnFromTextItems(items, pageW, 740);
+    expect(res.isTwoColumn).toBe(true);
+    expect(res.gutterX).toBeLessThanOrEqual(752);
+  });
 });
 
-describe('matchQuestionAnchorText', () => {
-  it('matches normal and tight-kerned question labels while ignoring decimal values', () => {
+describe('matchQuestionAnchorText & getDominantAnchorStyle', () => {
+  it('matches normal, tight-kerned, and table-pipe-prefixed question labels while ignoring decimals', () => {
     expect(matchQuestionAnchorText('1. A particle moves', 'NUMBERED')?.localQ).toBe(1);
     expect(matchQuestionAnchorText('8.A stone falls', 'NUMBERED')?.localQ).toBe(8);
+    expect(matchQuestionAnchorText('| 15. A block of mass 2 kg', 'NUMBERED')?.localQ).toBe(15);
     expect(matchQuestionAnchorText('Q14. Find work', 'EXPLICIT_Q')?.localQ).toBe(14);
     expect(matchQuestionAnchorText('8.5 m/s is speed', 'NUMBERED')).toBeNull();
     expect(matchQuestionAnchorText('12.04', 'NUMBERED')).toBeNull();
+  });
+
+  it('identifies dominant DOT style so option labels (3)/(4) are ignored in gap recovery', () => {
+    const dominant = getDominantAnchorStyle([
+      { style: 'DOT' },
+      { style: 'DOT' },
+      { style: 'DOT' },
+      { style: 'PAREN_BOTH' },
+      { style: 'PAREN_BOTH' },
+    ]);
+    expect(dominant).toBe('DOT');
   });
 });
 
@@ -255,6 +324,32 @@ describe('isTrailingPromoLine & AITS Paper 2 4+4+8 marking parser', () => {
       { type: 'MULTI_CORRECT', count: 4, full: 4, neg: -2, partial: 'JEE_ADV_PARTIAL' },
       { type: 'NUMERICAL', count: 8, full: 4, neg: 0, partial: 'NONE' },
     ]);
+  });
+
+  it('classifies AITS 05 (JEE Mains) 73Q/75Q papers with SECTION-2 as JEE_MAIN 300M (not JEE_ADVANCED)', () => {
+    const pageHeader = `
+      PHYSICS
+      SECTION-1
+      This section contains TWENTY (20) questions. Only ONE of the four options is correct.
+      SECTION-2
+      This section contains FIVE (5) Numerical Value Type questions.
+    `;
+    const meta73 = parseLocalPaperInstructions(
+      [pageHeader],
+      73,
+      'aits-05-mains',
+      'ft - AITS 05 (JEE Mains) _ Test Papers.pdf'
+    );
+    expect(meta73.examType).toBe('JEE_MAIN');
+    expect(meta73.totalMarks).toBe(300);
+    expect(meta73.subjects[0].sections[0].questionType).toBe('SINGLE_CORRECT');
+    expect(meta73.subjects[0].sections[0].questionRange).toEqual({ start: 1, end: 20 });
+    expect(meta73.subjects[0].sections[1].questionType).toBe('NUMERICAL');
+
+    const meta90 = parseLocalPaperInstructions([''], 90, 'main-90', 'Full Test 90Q.pdf');
+    expect(meta90.examType).toBe('JEE_MAIN');
+    expect(meta90.totalMarks).toBe(300);
+    expect(meta90.subjects[0].sections[1].questionRange).toEqual({ start: 21, end: 30 });
   });
 });
 
@@ -374,5 +469,80 @@ describe('localAnswerKeyParser', () => {
       { qNum: 3, answer: '12', isBonus: false },
       { qNum: 4, answer: '1.72-1.75', isBonus: false },
     ]);
+  });
+});
+
+describe('preferredGutterX locking, mid-page Subject zone breaks, preset overrides & repair targets', () => {
+  it('locks gutterX to preferredGutterX when short left lines would otherwise pull minClearance left', () => {
+    const pageW = 1480;
+    const items: TextItemBox[] = [
+      // Short left column lines (ending at 520 = 35%), while right col starts at 765 (51.7%)
+      { x: 120, baselineY: 220, width: 32, height: 18, str: '71.' },
+      { x: 162, baselineY: 220, width: 340, height: 18, str: 'Find the number of integers' },
+      { x: 162, baselineY: 260, width: 270, height: 18, str: 'satisfying inequality' },
+      { x: 120, baselineY: 360, width: 32, height: 18, str: '72.' },
+      { x: 162, baselineY: 360, width: 350, height: 18, str: 'Evaluate the integer' },
+      { x: 162, baselineY: 400, width: 260, height: 18, str: 'trigonometric sum' },
+      { x: 120, baselineY: 500, width: 32, height: 18, str: '73.' },
+      { x: 162, baselineY: 500, width: 355, height: 18, str: 'Determine positive k' },
+      { x: 765, baselineY: 240, width: 32, height: 18, str: '74.' },
+      { x: 808, baselineY: 240, width: 470, height: 18, str: 'Let S_n denote sum of terms' },
+      { x: 808, baselineY: 280, width: 440, height: 18, str: 'where a_1 = 2023 is given.' },
+      { x: 765, baselineY: 390, width: 32, height: 18, str: '75.' },
+      { x: 808, baselineY: 390, width: 470, height: 18, str: 'Find total non-negative' },
+      { x: 808, baselineY: 430, width: 420, height: 18, str: 'solutions to the system.' },
+    ];
+    const res = detectTwoColumnFromTextItems(items, pageW, 740, true);
+    expect(res.isTwoColumn).toBe(true);
+    expect(res.gutterX).toBe(740);
+  });
+
+  it('splits 2-column transition pages into horizontal zones at mid-page CHEMISTRY/MATHEMATICS banners', () => {
+    const pageW = 1480;
+    const pageH = 2100;
+    const gutterX = 740;
+    const items: TextItemBox[] = [
+      // Top Zone (Physics Q24 on left, Q25 on right)
+      { x: 120, baselineY: 200, width: 450, height: 18, str: '24. Find acceleration of block.' },
+      { x: 765, baselineY: 200, width: 460, height: 18, str: '25. A particle of mass 0.3 kg falls.' },
+      // Mid-page centered CHEMISTRY header
+      { x: 640, baselineY: 620, width: 200, height: 22, str: 'CHEMISTRY' },
+      // Bottom Zone (Chemistry Q26 on left, Q29 on right)
+      { x: 120, baselineY: 740, width: 480, height: 18, str: '26. Which oxide is amphoteric?' },
+      { x: 765, baselineY: 740, width: 480, height: 18, str: '29. Aluminium reacts with chlorine.' },
+    ];
+    const splits = detectPageSectionSplitYs(items, pageW, pageH, gutterX);
+    expect(splits).toHaveLength(1);
+    expect(splits[0]).toBeGreaterThan(220);
+    expect(splits[0]).toBeLessThan(620);
+
+    // Must NOT split mid-page if right column has ongoing question prose at the same Y
+    const continuousItems: TextItemBox[] = [
+      { x: 120, baselineY: 200, width: 450, height: 18, str: '24. Left question one.' },
+      { x: 120, baselineY: 620, width: 160, height: 22, str: 'SECTION-2' },
+      { x: 765, baselineY: 620, width: 520, height: 18, str: 'ongoing question prose on right side' },
+      { x: 120, baselineY: 740, width: 450, height: 18, str: '26. Left question after section.' },
+    ];
+    expect(detectPageSectionSplitYs(continuousItems, pageW, pageH, gutterX)).toEqual([]);
+  });
+
+  it('enforces explicit upload preset totalQuestions & finds missing/merged/sliver targets for auto-heal', () => {
+    // User picked JEE Main (75Q), even though slicer initially only found 73 questions (missing Q74 & Q75)
+    const meta = parseLocalPaperInstructions([''], 73, 'p-forced', 'UnknownScan.pdf', 'jee-main-75');
+    expect(meta.examType).toBe('JEE_MAIN');
+    expect(meta.totalQuestions).toBe(75);
+    expect(meta.totalMarks).toBe(300);
+
+    const targets = findRepairTargetQNums(meta.totalQuestions, [
+      { qNum: 1, aspectRatio: 1.2 },
+      { qNum: 2, aspectRatio: 1.1 },
+      { qNum: 3, aspectRatio: 10.5 }, // thin single-line sliver (> 8.5)
+      { qNum: 28, aspectRatio: 0.85, isFlagged: true }, // flagged merged Q28+25 crop
+      ...Array.from({ length: 70 }, (_, idx) => ({ qNum: idx + 4, aspectRatio: 1.4 })).filter(
+        (s) => s.qNum !== 28 && s.qNum !== 25
+      ),
+    ]);
+    // Missing Q25, Q74, Q75 PLUS flagged Q3 & Q28 must all be queued for targeted AI self-heal
+    expect(targets).toEqual([3, 25, 28, 74, 75]);
   });
 });

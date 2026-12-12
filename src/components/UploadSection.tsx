@@ -6,10 +6,13 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { processUploadedFiles } from '../services/paperWorkflow';
+import { UPLOAD_PAPER_PRESET_CHOICES, UploadPaperPresetId } from '../services/localPaperParser';
 
 export default function UploadSection() {
   const { state, dispatch, updateSettings, refreshPapers } = useAppContext();
   const [isDragging, setIsDragging] = useState(false);
+  const [selectedPreset, setSelectedPreset] = useState<UploadPaperPresetId>('auto');
+  const [autoFixWithAi, setAutoFixWithAi] = useState(true);
   const [useAiVision, setUseAiVision] = useState(false);
   const [saveDirectToTests, setSaveDirectToTests] = useState(false);
   const [showAiSettings, setShowAiSettings] = useState(false);
@@ -31,6 +34,8 @@ export default function UploadSection() {
         state.settings,
         {
           useAiVision,
+          preferredPresetId: selectedPreset,
+          autoFixWithAi: autoFixWithAi && Boolean(state.settings.geminiApiKey?.trim()),
           destinationAfterSlice: saveDirectToTests ? 'TESTS' : 'PRE_TEST_REVIEW',
         },
         {
@@ -56,7 +61,7 @@ export default function UploadSection() {
         }
       );
     },
-    [dispatch, refreshPapers, saveDirectToTests, state.settings, useAiVision]
+    [autoFixWithAi, dispatch, refreshPapers, saveDirectToTests, selectedPreset, state.settings, useAiVision]
   );
 
   const onDrop = useCallback(
@@ -93,6 +98,37 @@ export default function UploadSection() {
             <p className="text-exam-muted text-sm sm:text-base">
               Drop any coaching / NTA PDF, phone photos, or a <code className="text-brand-purple-light">.mockforge.json</code> test pack — sliced at 2.5× DPI right in your browser.
             </p>
+          </div>
+
+          {/* Step 1: Paper Format Selector */}
+          <div className="bg-exam-card/70 border border-exam-border rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-bold uppercase tracking-wider text-exam-muted">
+                Paper Pattern & Question Count
+              </span>
+              <span className="text-[11px] text-brand-teal font-medium">
+                {UPLOAD_PAPER_PRESET_CHOICES.find((c) => c.id === selectedPreset)?.shortDesc}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {UPLOAD_PAPER_PRESET_CHOICES.map((preset) => {
+                const active = selectedPreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setSelectedPreset(preset.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                      active
+                        ? 'bg-brand-purple/25 text-brand-purple-light border-brand-purple shadow-glow-purple'
+                        : 'bg-exam-surface/70 text-exam-muted border-exam-border hover:text-exam-text hover:border-brand-purple/40'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Drop Zone */}
@@ -141,9 +177,9 @@ export default function UploadSection() {
           </div>
 
           {/* Toggles Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {/* Save Directly to Tests DB Toggle */}
-            <label className="flex items-center gap-3 bg-exam-card/80 border border-exam-border rounded-xl px-4 py-3 cursor-pointer hover:border-brand-teal/40 transition-colors">
+            <label className="flex items-center gap-3 bg-exam-card/80 border border-exam-border rounded-xl px-3.5 py-3 cursor-pointer hover:border-brand-teal/40 transition-colors">
               <div
                 className={`relative w-10 h-6 rounded-full transition-colors flex-shrink-0 ${
                   saveDirectToTests ? 'bg-brand-teal' : 'bg-exam-border'
@@ -162,15 +198,52 @@ export default function UploadSection() {
                 className="sr-only"
               />
               <div className="flex-1 min-w-0">
-                <span className="text-sm font-semibold text-exam-text block">Save straight to Tests</span>
-                <span className="text-xs text-exam-muted block truncate">
-                  {saveDirectToTests ? 'Opens Tests DB after slicing' : 'Inspect crops & scheme first'}
+                <span className="text-xs sm:text-sm font-semibold text-exam-text block">Save straight to Tests</span>
+                <span className="text-[11px] text-exam-muted block truncate">
+                  {saveDirectToTests ? 'Opens Tests DB after slicing' : 'Review crops & scheme first'}
+                </span>
+              </div>
+            </label>
+
+            {/* Instant AI Auto-Heal Toggle */}
+            <label className="flex items-center gap-3 bg-exam-card/80 border border-exam-border rounded-xl px-3.5 py-3 cursor-pointer hover:border-brand-purple/40 transition-colors">
+              <div
+                className={`relative w-10 h-6 rounded-full transition-colors flex-shrink-0 ${
+                  autoFixWithAi && state.settings.geminiApiKey ? 'bg-brand-teal' : autoFixWithAi ? 'bg-amber-500/80' : 'bg-exam-border'
+                }`}
+              >
+                <div
+                  className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow transition-all ${
+                    autoFixWithAi ? 'left-5' : 'left-1'
+                  }`}
+                />
+              </div>
+              <input
+                type="checkbox"
+                checked={autoFixWithAi}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setAutoFixWithAi(next);
+                  if (next && !state.settings.geminiApiKey.trim()) {
+                    setShowAiSettings(true);
+                  }
+                }}
+                className="sr-only"
+              />
+              <div className="flex-1 min-w-0">
+                <span className="text-xs sm:text-sm font-semibold text-exam-text block">✨ Auto-Heal on Upload</span>
+                <span className="text-[11px] text-exam-muted block truncate">
+                  {state.settings.geminiApiKey.trim()
+                    ? autoFixWithAi
+                      ? 'Auto-fixes missing/flagged pages'
+                      : 'Manual AI fix in Review only'
+                    : 'Add API key below to enable'}
                 </span>
               </div>
             </label>
 
             {/* AI Vision Toggle */}
-            <label className="flex items-center gap-3 bg-exam-card/80 border border-exam-border rounded-xl px-4 py-3 cursor-pointer hover:border-brand-purple/40 transition-colors">
+            <label className="flex items-center gap-3 bg-exam-card/80 border border-exam-border rounded-xl px-3.5 py-3 cursor-pointer hover:border-brand-purple/40 transition-colors">
               <div
                 className={`relative w-10 h-6 rounded-full transition-colors flex-shrink-0 ${
                   useAiVision ? 'bg-brand-purple' : 'bg-exam-border'
@@ -189,9 +262,9 @@ export default function UploadSection() {
                 className="sr-only"
               />
               <div className="flex-1 min-w-0">
-                <span className="text-sm font-semibold text-exam-text block">Use Gemini AI Vision</span>
-                <span className="text-xs text-exam-muted block truncate">
-                  For crooked phone photos (default: offline)
+                <span className="text-xs sm:text-sm font-semibold text-exam-text block">Full Gemini AI Vision</span>
+                <span className="text-[11px] text-exam-muted block truncate">
+                  For crooked phone photos (slower)
                 </span>
               </div>
             </label>

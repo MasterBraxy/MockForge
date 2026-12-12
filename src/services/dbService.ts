@@ -29,7 +29,7 @@ interface JeeDB extends DBSchema {
   };
   questionImages: {
     key: string; // `${paperId}:${qNum}`
-    value: { paperId: string; qNum: number; blob: Blob; aspectRatio: number; sourcePages: number[] };
+    value: { paperId: string; qNum: number; blob: Blob; aspectRatio: number; sourcePages: number[]; isFlagged?: boolean };
     indexes: { byPaper: string };
   };
   constantsImages: {
@@ -183,6 +183,7 @@ export async function saveQuestionImage(
     blob: slice.imageBlob,
     aspectRatio: slice.aspectRatio,
     sourcePages: slice.sourcePages,
+    isFlagged: slice.isFlagged,
   });
 }
 
@@ -200,6 +201,7 @@ export async function saveQuestionImagesBatch(
         blob: s.imageBlob,
         aspectRatio: s.aspectRatio,
         sourcePages: s.sourcePages,
+        isFlagged: s.isFlagged,
       })
     ),
     tx.done,
@@ -209,18 +211,18 @@ export async function saveQuestionImagesBatch(
 export async function getQuestionImage(
   paperId: string,
   qNum: number
-): Promise<{ blob: Blob; aspectRatio: number; sourcePages: number[] } | undefined> {
+): Promise<{ blob: Blob; aspectRatio: number; sourcePages: number[]; isFlagged?: boolean } | undefined> {
   const db = await getDB();
   // idb compound key: cast needed for TypeScript strict mode
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rec = await db.get('questionImages', [paperId, qNum] as any);
   if (!rec) return undefined;
-  return { blob: rec.blob, aspectRatio: rec.aspectRatio, sourcePages: rec.sourcePages };
+  return { blob: rec.blob, aspectRatio: rec.aspectRatio, sourcePages: rec.sourcePages, isFlagged: rec.isFlagged };
 }
 
 export async function getAllQuestionImages(
   paperId: string
-): Promise<Array<{ qNum: number; blob: Blob; aspectRatio: number; sourcePages: number[] }>> {
+): Promise<Array<{ qNum: number; blob: Blob; aspectRatio: number; sourcePages: number[]; isFlagged?: boolean }>> {
   const db = await getDB();
   const all = await db.getAllFromIndex('questionImages', 'byPaper', paperId);
   return all.sort((a, b) => a.qNum - b.qNum);

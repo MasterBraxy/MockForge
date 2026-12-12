@@ -20,6 +20,7 @@ import {
 } from '../services/dbService';
 import { exportPaperPack, seedStarterPapersIfNeeded } from '../services/starterPapers';
 import { processUploadedFiles } from '../services/paperWorkflow';
+import { UploadPaperPresetId } from '../services/localPaperParser';
 import { resumeExamSession } from '../utils/examTimer';
 import { ExamSession, ExamType, PaperMetadata, TestResult } from '../types';
 
@@ -172,11 +173,21 @@ export default function TestsView() {
 
   const handleAttachFiles = async (files: FileList | null, targetPaper?: PaperMetadata | null) => {
     if (!files || files.length === 0) return;
+    let inferredPreset: UploadPaperPresetId = 'auto';
+    if (targetPaper) {
+      if (targetPaper.examType === 'JEE_MAIN') {
+        inferredPreset = targetPaper.totalQuestions >= 85 ? 'jee-main-90' : targetPaper.totalQuestions >= 70 ? 'jee-main-75' : 'auto';
+      } else if (targetPaper.examType === 'JEE_ADVANCED') {
+        inferredPreset = targetPaper.totalQuestions === 54 ? 'pw-adv-54' : targetPaper.totalQuestions === 48 ? 'pw-adv-paper2-48' : 'auto';
+      }
+    }
     await processUploadedFiles(
       files,
       state.settings,
       {
         useAiVision: false,
+        preferredPresetId: inferredPreset,
+        autoFixWithAi: Boolean(state.settings.geminiApiKey?.trim()),
         targetUpcomingPaper: targetPaper ?? undefined,
         destinationAfterSlice: 'TESTS',
       },

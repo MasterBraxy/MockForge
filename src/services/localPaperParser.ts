@@ -5,6 +5,54 @@
 
 import { ExamType, PaperMetadata, SectionRule, SubjectInfo, QuestionType } from '../types';
 
+export type UploadPaperPresetId =
+  | 'auto'
+  | 'jee-main-75'
+  | 'jee-main-90'
+  | 'pw-adv-48'
+  | 'pw-adv-paper2-48'
+  | 'pw-adv-54';
+
+export interface UploadPaperPresetChoice {
+  id: UploadPaperPresetId;
+  label: string;
+  shortDesc: string;
+}
+
+/**
+ * Computes sorted unique missing and flagged question numbers that need recovery/repair.
+ */
+export function findRepairTargetQNums(
+  totalQuestions: number,
+  slices: Array<{ qNum: number; aspectRatio: number; isFlagged?: boolean }>
+): number[] {
+  const byQ = new Map(slices.map((s) => [s.qNum, s]));
+  const totalQ = Math.max(totalQuestions || 0, ...slices.map((s) => s.qNum));
+  const targets: number[] = [];
+  for (let q = 1; q <= totalQ; q++) {
+    const sl = byQ.get(q);
+    if (!sl) {
+      targets.push(q);
+      continue;
+    }
+    const isUnusual =
+      Boolean(sl.isFlagged) || sl.aspectRatio < 0.25 || sl.aspectRatio > 8.5 || sl.aspectRatio === 0;
+    if (isUnusual) {
+      targets.push(q);
+    }
+  }
+  return targets;
+}
+
+export const UPLOAD_PAPER_PRESET_CHOICES: UploadPaperPresetChoice[] = [
+  { id: 'auto', label: 'Auto-Detect', shortDesc: 'Reads PDF layout & front page automatically' },
+  { id: 'jee-main-75', label: 'JEE Main (75 Qs)', shortDesc: '25/subj · 20 SCQ (+4/-1) + 5 Num (+4/-1) · 300M' },
+  { id: 'jee-main-90', label: 'JEE Main (90 Qs)', shortDesc: '30/subj · 20 SCQ (+4/-1) + 5/10 Num (+4/-1) · 300M' },
+  { id: 'pw-adv-48', label: 'JEE Adv Paper 1 (48 Qs)', shortDesc: '16/subj · 4 SCQ + 3 MCQ + 6 Num + 3 Match · 180M' },
+  { id: 'pw-adv-paper2-48', label: 'JEE Adv Paper 2 (48 Qs)', shortDesc: '16/subj · 4 SCQ + 4 MCQ + 8 Num · 180M' },
+  { id: 'pw-adv-54', label: 'JEE Adv (54 Qs)', shortDesc: '18/subj · 6 SCQ + 6 MCQ + 6 Num · 180M' },
+];
+
 export interface MarkingSchemePreset {
   id: string;
   name: string;
@@ -79,12 +127,22 @@ export const MARKING_PRESETS: MarkingSchemePreset[] = [
   {
     id: 'jee-main-75',
     name: 'NTA JEE Main (75Q, 300M)',
-    description: '25 Qs per subject: Sec A (20 Single, +4/-1), Sec B (5 of 10 Numerical, +4/-1)',
+    description: '25 Qs per subject: Sec A (20 Single, +4/-1), Sec B (5 Numerical, +4/-1)',
     totalQuestions: 75,
     totalMarks: 300,
     examType: 'JEE_MAIN',
     durationMinutes: 180,
-    subjects: createJeeMainSubjectTemplate(),
+    subjects: createJeeMainSubjectTemplate(75),
+  },
+  {
+    id: 'jee-main-90',
+    name: 'NTA JEE Main (90Q, 300M)',
+    description: '30 Qs per subject: Sec A (20 Single, +4/-1), Sec B (5 of 10 Numerical, +4/-1)',
+    totalQuestions: 90,
+    totalMarks: 300,
+    examType: 'JEE_MAIN',
+    durationMinutes: 180,
+    subjects: createJeeMainSubjectTemplate(90),
   },
 ];
 
@@ -131,8 +189,10 @@ function createJeeAdvSubjectTemplate(
   });
 }
 
-function createJeeMainSubjectTemplate(): SubjectInfo[] {
+function createJeeMainSubjectTemplate(totalQuestions: 75 | 90 = 75): SubjectInfo[] {
   const subjects = ['PHYSICS', 'CHEMISTRY', 'MATHEMATICS'];
+  const perSubject = totalQuestions === 90 ? 30 : 25;
+  const numCount = perSubject - 20;
   let globalQ = 1;
 
   return subjects.map((subName) => {
@@ -149,7 +209,7 @@ function createJeeMainSubjectTemplate(): SubjectInfo[] {
       {
         sectionName: 'Section B (Numerical)',
         questionType: 'NUMERICAL',
-        questionRange: { start: globalQ + 20, end: globalQ + 24 },
+        questionRange: { start: globalQ + 20, end: globalQ + 19 + numCount },
         fullMarks: 4,
         negativeMarks: -1,
         partialMarkingMode: 'NONE',
@@ -157,11 +217,11 @@ function createJeeMainSubjectTemplate(): SubjectInfo[] {
         numericalRule: 'ROUND_OR_TRUNCATE_2_DECIMALS',
       },
     ];
-    globalQ += 25;
+    globalQ += perSubject;
 
     return {
       name: subName,
-      questionRange: { start: subStart, end: subStart + 24 },
+      questionRange: { start: subStart, end: subStart + perSubject - 1 },
       sections,
     };
   });
@@ -171,17 +231,24 @@ function createJeeMainSubjectTemplate(): SubjectInfo[] {
  * 100% Local Front-matter Text Parser.
  * Scans raw text of instructions pages (before Q1) to automatically detect:
  * durationMinutes, totalMarks, examType, and sections.
+ * When `preferredPresetId` is explicitly chosen (not `'auto'`), enforces that
+ * preset's exam type, section structure, and minimum expected question count.
  */
 export function parseLocalPaperInstructions(
   frontMatterTexts: string[],
   totalQuestionsDetected: number,
   paperId: string,
-  fileName = 'JEE Test Paper'
+  fileName = 'JEE Test Paper',
+  preferredPresetId?: string
 ): PaperMetadata {
   const fullText = frontMatterTexts.join('\n');
+  const forcedPreset =
+    preferredPresetId && preferredPresetId !== 'auto'
+      ? MARKING_PRESETS.find((p) => p.id === preferredPresetId)
+      : undefined;
 
   // 1. Duration (prefer explicit "3 hours duration" or largest valid paper duration, ignoring hidden "90 Minutes" template artifact)
-  let durationMinutes = 180;
+  let durationMinutes = forcedPreset?.durationMinutes ?? 180;
   const hrsDurMatch = fullText.match(/(\d+)\s*hours?\s*duration/i);
   const allMinMatches = Array.from(fullText.matchAll(/(\d+)\s*(?:Minutes|Mins|Min)\b/gi)).map((m) =>
     parseInt(m[1], 10)
@@ -200,25 +267,46 @@ export function parseLocalPaperInstructions(
     durationMinutes = valid.length > 0 ? Math.max(...valid) : 180;
   }
 
-  // 2. Total Marks
-  let totalMarks = 180;
+  const combinedSignalText = `${fileName}\n${fullText}`;
+  const explicitMain = /JEE\s*\(?\s*MAIN(?:S)?\s*\)?|AITS.*MAINS|\bMAINS\b/i.test(combinedSignalText);
+  const explicitAdv = /JEE\s*\(?\s*ADV(?:ANCED)?\s*\)?|\bADVANCED\b/i.test(combinedSignalText);
+  const hasAdvPattern =
+    /Partial\s*Mark|One\s+or\s+More\s+Than\s+One|Multiple\s+Correct|SECTION\s*[-–:]\s*3|SECTION\s*[-–:]\s*4|Matching\s+List|Matrix\s+Match/i.test(
+      fullText
+    );
+
+  // 2. Exam Type (forced preset wins if chosen; else inspect filename + header text + count)
+  const examType: ExamType = forcedPreset
+    ? forcedPreset.examType
+    : explicitAdv && !explicitMain
+    ? 'JEE_ADVANCED'
+    : explicitMain
+    ? 'JEE_MAIN'
+    : hasAdvPattern
+    ? 'JEE_ADVANCED'
+    : totalQuestionsDetected >= 68 && totalQuestionsDetected <= 92
+    ? 'JEE_MAIN'
+    : 'JEE_ADVANCED';
+
+  // 3. Total Marks
+  let totalMarks = forcedPreset?.totalMarks ?? 180;
   const marksMatch =
     fullText.match(/(?:Maximum\s*Marks|Max\s*Marks|Total\s*Marks)[\s:=-]+(\d+)/i) ||
     fullText.match(/(\d{3})\s*Marks/i);
-  if (marksMatch) {
+  if (forcedPreset) {
+    totalMarks = forcedPreset.totalMarks;
+  } else if (marksMatch) {
     totalMarks = parseInt(marksMatch[1], 10);
-  } else if (totalQuestionsDetected === 75) {
+  } else if (
+    totalQuestionsDetected === 75 ||
+    (examType === 'JEE_MAIN' && totalQuestionsDetected >= 72 && totalQuestionsDetected <= 90)
+  ) {
     totalMarks = 300;
   } else if (totalQuestionsDetected === 48 || totalQuestionsDetected === 54 || totalQuestionsDetected === 51) {
     totalMarks = 180;
   } else {
     totalMarks = totalQuestionsDetected * 4;
   }
-
-  // 3. Exam Type
-  const isAdv =
-    /ADVANCED|JEE\s*\(ADVANCED\)|Partial\s*Mark|SECTION\s*-\s*2|SECTION\s*-\s*3/i.test(fullText);
-  const examType: ExamType = isAdv ? 'JEE_ADVANCED' : totalQuestionsDetected === 75 ? 'JEE_MAIN' : 'JEE_ADVANCED';
 
   // 4. Title
   let title = fileName.replace(/\.pdf$/i, '').trim();
@@ -230,25 +318,35 @@ export function parseLocalPaperInstructions(
   // 5. Try to parse SECTION-1..SECTION-4 blocks independently from front-matter text
   const parsedPattern = parseSectionBlocksFromText(fullText);
 
-  let matchedPreset = MARKING_PRESETS.find((p) => p.totalQuestions === totalQuestionsDetected);
-  if (totalQuestionsDetected === 48 && !/SECTION\s*[-–:]?\s*4|MATCHING|LIST\s*[-–]?\s*I/i.test(fullText)) {
-    matchedPreset = MARKING_PRESETS.find((p) => p.id === 'pw-adv-paper2-48') ?? matchedPreset;
-  } else if (totalQuestionsDetected === 48) {
-    matchedPreset = MARKING_PRESETS.find((p) => p.id === 'pw-adv-48') ?? matchedPreset;
-  }
-  if (!matchedPreset) {
-    if (examType === 'JEE_MAIN' || totalQuestionsDetected === 75) {
-      matchedPreset = MARKING_PRESETS.find((p) => p.id === 'jee-main-75');
-    } else {
-      matchedPreset = MARKING_PRESETS[0];
+  let matchedPreset = forcedPreset ?? MARKING_PRESETS.find((p) => p.totalQuestions === totalQuestionsDetected);
+  if (!forcedPreset) {
+    if (examType === 'JEE_MAIN') {
+      if (totalQuestionsDetected >= 82) {
+        matchedPreset = MARKING_PRESETS.find((p) => p.id === 'jee-main-90');
+      } else if (totalQuestionsDetected >= 65) {
+        matchedPreset = MARKING_PRESETS.find((p) => p.id === 'jee-main-75');
+      }
+    } else if (totalQuestionsDetected === 48 && !/SECTION\s*[-–:]?\s*4|MATCHING|LIST\s*[-–]?\s*I/i.test(fullText)) {
+      matchedPreset = MARKING_PRESETS.find((p) => p.id === 'pw-adv-paper2-48') ?? matchedPreset;
+    } else if (totalQuestionsDetected === 48) {
+      matchedPreset = MARKING_PRESETS.find((p) => p.id === 'pw-adv-48') ?? matchedPreset;
+    }
+    if (!matchedPreset) {
+      if (examType === 'JEE_MAIN' || totalQuestionsDetected === 75) {
+        matchedPreset = MARKING_PRESETS.find((p) => p.id === 'jee-main-75');
+      } else {
+        matchedPreset = MARKING_PRESETS[0];
+      }
     }
   }
 
-  // Deep clone subjects from parsedPattern (if valid) or preset
-  const totalQ = totalQuestionsDetected || matchedPreset?.totalQuestions || 48;
+  // Deep clone subjects from forced preset / parsedPattern / auto-matched preset
+  const totalQ = forcedPreset
+    ? Math.max(totalQuestionsDetected, forcedPreset.totalQuestions)
+    : totalQuestionsDetected || matchedPreset?.totalQuestions || 48;
   const perSubject = Math.floor(totalQ / 3);
   const patternCount = parsedPattern.reduce((acc, s) => acc + s.count, 0);
-  const useParsedPattern = parsedPattern.length >= 2 && patternCount === perSubject;
+  const useParsedPattern = !forcedPreset && parsedPattern.length >= 2 && patternCount === perSubject;
 
   let globalQ = 1;
 
@@ -310,10 +408,11 @@ export function parseLocalPaperInstructions(
   const computedTotalMarks = subjects.reduce(
     (sum, sub) =>
       sum +
-      sub.sections.reduce(
-        (sSum, sec) => sSum + (sec.questionRange.end - sec.questionRange.start + 1) * sec.fullMarks,
-        0
-      ),
+      sub.sections.reduce((sSum, sec) => {
+        const totalInSec = sec.questionRange.end - sec.questionRange.start + 1;
+        const scorableCount = sec.maxAttempts ? Math.min(totalInSec, sec.maxAttempts) : totalInSec;
+        return sSum + scorableCount * sec.fullMarks;
+      }, 0),
     0
   );
 

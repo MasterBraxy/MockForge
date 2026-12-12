@@ -28,16 +28,21 @@ export interface SelectedAnchor extends AnchorCandidate {
   qNum: number;
 }
 
+export function stripLeadingBoxChars(rawText: string): string {
+  return rawText.replace(/^[\s|│┃¦!•·]+/, '').trim();
+}
+
 /**
  * Matches a candidate question number at the start of a line or item.
  * Accepts tight spacing like "8.A particle" (common when PDF kerning < 2px)
- * while still rejecting decimal numbers like "8.5" or "12.04".
+ * and strips leading table-border pipes ("| 8. A particle") while rejecting
+ * decimal numbers like "8.5" or "12.04".
  */
 export function matchQuestionAnchorText(
   rawText: string,
   mode: 'EXPLICIT_Q' | 'NUMBERED'
 ): { localQ: number; style: AnchorStyle } | null {
-  const trimmed = rawText.trim();
+  const trimmed = stripLeadingBoxChars(rawText);
   if (!trimmed) return null;
 
   if (mode === 'EXPLICIT_Q') {
@@ -73,6 +78,42 @@ export function matchQuestionAnchorText(
   return null;
 }
 
+/** Matches wrapped prose lines inside section instruction banners at top of a page. */
+export function isSectionInstructionProseLine(rawText: string): boolean {
+  const t = stripLeadingBoxChars(rawText).replace(/\s+/g, ' ');
+  if (!t) return false;
+  return /(?:this\s+section\s+contains|each\s+question\s+has\s+\d+\s+choices|only\s+one\s+(?:of\s+these\s+(?:four\s+)?options\s+)?is\s+correct|one\s+or\s+more\s+than\s+one\s+correct|marking\s+scheme|full\s+marks\s*:|zero\s+marks\s*:|negative\s+marks\s*:|out\s+of\s+which\s+only\s+one|all\s+the\s+best|rough\s+work)/i.test(
+    t
+  );
+}
+
+/**
+ * Determines dominant anchor numbering style ('EXPLICIT_Q' | 'DOT' | 'PAREN_*')
+ * so gap recovery does not mistake "(3)" / "(4)" options for missing Q3 / Q4.
+ */
+export function getDominantAnchorStyle(
+  candidates: Array<{ style: AnchorStyle }>
+): AnchorStyle | null {
+  if (candidates.length === 0) return null;
+  const counts = new Map<AnchorStyle, number>();
+  for (const c of candidates) {
+    counts.set(c.style, (counts.get(c.style) ?? 0) + 1);
+  }
+  const explicit = counts.get('EXPLICIT_Q') ?? 0;
+  const dot = counts.get('DOT') ?? 0;
+  if (explicit >= 3) return 'EXPLICIT_Q';
+  if (dot >= 3) return 'DOT';
+  let best: AnchorStyle = candidates[0].style;
+  let bestC = 0;
+  for (const [st, cnt] of counts.entries()) {
+    if (cnt > bestC) {
+      best = st;
+      bestC = cnt;
+    }
+  }
+  return best;
+}
+
 /**
  * Determines accurately whether a page with PDF text items is 1-column or 2-column.
  * Key invariant: in a 1-column paper (e.g. AITS full-width layout), normal prose lines
@@ -83,9 +124,10 @@ export function matchQuestionAnchorText(
 export function detectTwoColumnFromTextItems(
   textItems: TextItemBox[],
   pageWidth: number,
-  preferredGutterX?: number
+  preferredGutterX?: number,
+  hasSolidPixelDivider: boolean = false
 ): { hasTextSignal: boolean; isTwoColumn: boolean; gutterX: number } {
-  if (textItems.length < 12 || pageWidth <= 0) {
+  if (textItems.length < (hasSolidPixelDivider ? 8 : 12) || pageWidth <= 0) {
     return {
       hasTextSignal: false,
       isTwoColumn: false,
@@ -111,26 +153,74 @@ export function detectTwoColumnFromTextItems(
     r.sort((a, b) => a.x - b.x);
   }
 
-  // Sweep candidate split X across [40%, 60%] of pageWidth
+  const maxWordGap = Math.max(18, Math.round(pageWidth * 0.015));
+  const minGutterGap = Math.max(22, Math.round(pageWidth * 0.018));
+
+  // Pre-scan rows for banners/promos and right-side question anchors near center
   const minSplit = Math.round(pageWidth * 0.40);
   const maxSplit = Math.round(pageWidth * 0.60);
-  const candidates: number[] = [];
+  const candidateSet = new Set<number>();
   if (
     preferredGutterX !== undefined &&
     preferredGutterX >= minSplit &&
     preferredGutterX <= maxSplit
   ) {
-    candidates.push(preferredGutterX);
+    candidateSet.add(preferredGutterX);
   }
   for (let x = minSplit; x <= maxSplit; x += 4) {
-    candidates.push(x);
+    candidateSet.add(x);
   }
 
-  const maxWordGap = Math.max(18, Math.round(pageWidth * 0.015));
-  const minGutterGap = Math.max(22, Math.round(pageWidth * 0.018));
+  const rowsMeta: Array<{ isBanner: boolean }> = [];
+  const midPageAnchors: Array<{ rowIdx: number; startX: number }> = [];
+
+  for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+    const row = rows[rIdx];
+    const rowText = joinLine(row).text;
+    const isBanner =
+      isSectionOrSubjectHeaderLine(rowText) ||
+      isSectionInstructionProseLine(rowText) ||
+      isTrailingPromoLine(rowText) ||
+      /^(?:list\s*[-–—]?\s*[1i]+|column\s*[-–—]?\s*[1i]+)$/i.test(rowText);
+    rowsMeta.push({ isBanner });
+
+    // Segment row by inter-word gaps > maxWordGap to catch right-col anchors (e.g. "4." / "74.")
+    // even when they sit just left of hanging-indent question prose.
+    const segments: TextItemBox[][] = [[row[0]]];
+    for (let i = 1; i < row.length; i++) {
+      const prev = row[i - 1];
+      const cur = row[i];
+      const gap = cur.x - (prev.x + Math.max(2, prev.width));
+      if (gap > maxWordGap) {
+        segments.push([cur]);
+      } else {
+        segments[segments.length - 1].push(cur);
+      }
+    }
+    for (let sIdx = 0; sIdx < segments.length; sIdx++) {
+      const seg = segments[sIdx];
+      const segX = seg[0].x;
+      if (segX >= pageWidth * 0.44 && segX <= pageWidth * 0.62) {
+        const segText = joinLine(seg).text;
+        const exp = matchQuestionAnchorText(segText, 'EXPLICIT_Q');
+        const num = matchQuestionAnchorText(segText, 'NUMBERED');
+        if (exp !== null || (num?.style === 'DOT' && (segText.length >= 3 || sIdx < segments.length - 1))) {
+          midPageAnchors.push({ rowIdx: rIdx, startX: segX });
+          const leftOfAnchor = Math.round(segX - 4);
+          if (leftOfAnchor >= minSplit && leftOfAnchor <= maxSplit) {
+            candidateSet.add(leftOfAnchor);
+          }
+        }
+      }
+    }
+  }
+
+  const candidates = Array.from(candidateSet);
 
   let bestSplit = preferredGutterX ?? Math.round(pageWidth / 2);
+  let bestScore = Infinity;
   let bestCrossings = Infinity;
+  let bestTrappedAnchors = Infinity;
   let bestProseLeftCrossings = 0;
   let bestCleanDual = -1;
   let bestClearance = -Infinity;
@@ -142,7 +232,9 @@ export function detectTwoColumnFromTextItems(
     let cleanDualRows = 0;
     let minClearance = Infinity;
 
-    for (const row of rows) {
+    for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+      const row = rows[rIdx];
+      const isBanner = rowsMeta[rIdx].isBanner;
       let hasSpanCross = false;
       let lastLeft: TextItemBox | null = null;
       let firstRight: TextItemBox | null = null;
@@ -165,14 +257,10 @@ export function detectTwoColumnFromTextItems(
         Boolean(lastLeft && firstRight && firstRight.x - (lastLeft.x + Math.max(2, lastLeft.width)) <= maxWordGap);
 
       if (rowCrosses) {
-        crossingRows++;
-        // Check if this crossing row begins near left margin as real question/sentence prose
-        if (row[0].x < pageWidth * 0.24) {
-          const rowText = joinLine(row).text;
-          if (
-            !isSectionOrSubjectHeaderLine(rowText) &&
-            !/^(?:list\s*[-–—]?\s*[1i]+|column\s*[-–—]?\s*[1i]+)$/i.test(rowText)
-          ) {
+        if (!isBanner) {
+          crossingRows++;
+          // Check if this crossing row begins near left margin as real question/sentence prose
+          if (row[0].x < pageWidth * 0.24) {
             proseLeftCrossings++;
           }
         }
@@ -190,19 +278,28 @@ export function detectTwoColumnFromTextItems(
       }
     }
 
+    // Never place the column gutter to the right of a right-column question number ("4.", "74.")
+    const trappedAnchors = midPageAnchors.filter((a) => a.startX < s + 1).length;
+    const score = crossingRows + trappedAnchors * 2;
+
     if (minClearance === Infinity) minClearance = 0;
     const distToPreferred = Math.abs(s - (preferredGutterX ?? pageWidth / 2));
+    const tieBetter =
+      preferredGutterX !== undefined
+        ? distToPreferred < bestDist || (distToPreferred === bestDist && minClearance > bestClearance)
+        : minClearance > bestClearance || (minClearance === bestClearance && distToPreferred < bestDist);
     const isBetter =
-      crossingRows < bestCrossings ||
-      (crossingRows === bestCrossings &&
-        (cleanDualRows > bestCleanDual ||
-          (cleanDualRows === bestCleanDual &&
-            (minClearance > bestClearance ||
-              (minClearance === bestClearance && distToPreferred < bestDist)))));
+      score < bestScore ||
+      (score === bestScore &&
+        (trappedAnchors < bestTrappedAnchors ||
+          (trappedAnchors === bestTrappedAnchors &&
+            (cleanDualRows > bestCleanDual || (cleanDualRows === bestCleanDual && tieBetter)))));
 
     if (isBetter) {
       bestSplit = s;
+      bestScore = score;
       bestCrossings = crossingRows;
+      bestTrappedAnchors = trappedAnchors;
       bestProseLeftCrossings = proseLeftCrossings;
       bestCleanDual = cleanDualRows;
       bestClearance = minClearance;
@@ -228,30 +325,179 @@ export function detectTwoColumnFromTextItems(
       /\b(?:list|column)\s*[-–—]?\s*(?:ii|2)\b/i.test(rightTxt)
     );
   });
-  const rightQuestionStarts = rows.filter((row) => {
-    const rightItems = row.filter((it) => it.x >= bestSplit - 4);
-    if (rightItems.length === 0) return false;
-    return matchQuestionAnchorText(joinLine(rightItems).text, 'NUMBERED') !== null ||
-      matchQuestionAnchorText(joinLine(rightItems).text, 'EXPLICIT_Q') !== null;
-  }).length;
 
-  // Allow up to ~14% (min 2) crossing rows for occasional centered headers,
-  // but NEVER split when >= 2 left-margin prose lines cross center OR a List-I/List-II table has no right questions.
-  const maxAllowedCrossings = Math.max(2, Math.floor(rows.length * 0.14));
+  const isStrongAnchorText = (txt: string): boolean => {
+    if (matchQuestionAnchorText(txt, 'EXPLICIT_Q') !== null) return true;
+    return matchQuestionAnchorText(txt, 'NUMBERED')?.style === 'DOT';
+  };
+
+  let leftQuestionStarts = 0;
+  let rightQuestionStarts = 0;
+  const rightStartXs: number[] = [];
+
+  for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+    const row = rows[rIdx];
+    const leftItems = row.filter((it) => it.x + it.width * 0.5 < bestSplit);
+    const rightItems = row.filter((it) => it.x >= bestSplit - 2);
+    if (leftItems.length > 0 && isStrongAnchorText(joinLine(leftItems).text)) {
+      leftQuestionStarts++;
+    }
+    if (rightItems.length > 0) {
+      if (isStrongAnchorText(joinLine(rightItems).text)) {
+        rightQuestionStarts++;
+      }
+      if (!rowsMeta[rIdx].isBanner && rightItems[0].x <= bestSplit + pageWidth * 0.16) {
+        rightStartXs.push(rightItems[0].x);
+      }
+    }
+  }
+
+  // Check consistent vertical left-margin alignment in the right column (catches staggered 2-col pages)
+  let rightMarginMaxCluster = 0;
+  for (const rx of rightStartXs) {
+    let cluster = 0;
+    for (const rx2 of rightStartXs) {
+      if (Math.abs(rx2 - rx) <= 25) cluster++;
+    }
+    if (cluster > rightMarginMaxCluster) rightMarginMaxCluster = cluster;
+  }
+
+  const bodyRowsCount = Math.max(1, rowsMeta.filter((m) => !m.isBanner).length || rows.length);
+  const bestNonCrossingBodyRatio = (bodyRowsCount - bestCrossings) / bodyRowsCount;
+
+  // Allow up to ~14% (min 2) crossing body rows for occasional centered headers,
+  // but NEVER split when >= 2 left-margin body prose lines cross center OR a List-I/List-II table has no right questions.
+  const maxAllowedCrossings = Math.max(2, Math.floor(bodyRowsCount * 0.14));
+  const minItemsPerSide = hasSolidPixelDivider ? 4 : 6;
+  const hasStaggeredOrDividedTwoCol =
+    (hasSolidPixelDivider && leftItemsCount >= 4 && rightItemsCount >= 4) ||
+    (leftQuestionStarts >= 1 && rightQuestionStarts >= 1) ||
+    (bestNonCrossingBodyRatio >= 0.85 && rightMarginMaxCluster >= 4 && bodyRowsCount >= 6);
 
   const isTwoColumn =
-    leftItemsCount >= 6 &&
-    rightItemsCount >= 6 &&
+    leftItemsCount >= minItemsPerSide &&
+    rightItemsCount >= minItemsPerSide &&
     bestProseLeftCrossings < 2 &&
     !(hasListTableStraddle && rightQuestionStarts < 1) &&
     bestCrossings <= maxAllowedCrossings &&
-    (bestCleanDual >= 4 || (bestCrossings === 0 && bestCleanDual >= 2));
+    (bestCleanDual >= 4 ||
+      (bestCrossings === 0 && bestCleanDual >= 2) ||
+      hasStaggeredOrDividedTwoCol);
 
   return {
     hasTextSignal: true,
     isTwoColumn,
     gutterX: isTwoColumn ? bestSplit : Math.round(pageWidth / 2),
   };
+}
+
+/**
+ * Detects mid-page horizontal zone break Y coordinates on a 2-column page when a
+ * Subject or Section header cleanly divides the top questions (Zone 0 Col 0 -> Col 1)
+ * from the next Subject/Section below (Zone 1 Col 0 -> Col 1), e.g. Physics Q24-Q25
+ * above a horizontal "CHEMISTRY" banner and Q26-Q30 below it.
+ */
+export function detectPageSectionSplitYs(
+  textItems: TextItemBox[],
+  pageWidth: number,
+  pageHeight: number,
+  gutterX: number
+): number[] {
+  if (textItems.length === 0 || pageWidth <= 0 || pageHeight <= 0) return [];
+
+  const yMin = Math.round(pageHeight * 0.14);
+  const yMax = Math.round(pageHeight * 0.86);
+  const sorted = [...textItems]
+    .filter((it) => it.str.trim().length > 0)
+    .sort((a, b) => a.baselineY - b.baselineY || a.x - b.x);
+
+  const bands: TextItemBox[][] = [];
+  for (const it of sorted) {
+    const last = bands[bands.length - 1];
+    if (last && Math.abs(last[0].baselineY - it.baselineY) <= 10) {
+      last.push(it);
+    } else {
+      bands.push([it]);
+    }
+  }
+
+  const maxBannerGap = Math.max(36, Math.round(pageWidth * 0.04));
+  const splitYs: number[] = [];
+
+  for (const band of bands) {
+    band.sort((a, b) => a.x - b.x);
+    const y = band[0].baselineY;
+    if (y < yMin || y > yMax) continue;
+
+    // Group horizontally contiguous items into clusters so left-col and right-col text don't falsely merge
+    const clusters: TextItemBox[][] = [[band[0]]];
+    for (let i = 1; i < band.length; i++) {
+      const prev = band[i - 1];
+      const cur = band[i];
+      if (cur.x - (prev.x + Math.max(2, prev.width)) > maxBannerGap) {
+        clusters.push([cur]);
+      } else {
+        clusters[clusters.length - 1].push(cur);
+      }
+    }
+
+    let matchedHeader = false;
+    let bannerFontH = 18;
+    let crossesGutter = false;
+
+    for (const c of clusters) {
+      const cJoined = joinLine(c);
+      const cMinX = c[0].x;
+      const cMaxX = c[c.length - 1].x + Math.max(2, c[c.length - 1].width);
+      if (isSectionOrSubjectHeaderLine(cJoined.text)) {
+        matchedHeader = true;
+        bannerFontH = Math.max(bannerFontH, cJoined.fontHeight);
+        if (cMinX < gutterX - 8 && cMaxX > gutterX + 8) {
+          crossesGutter = true;
+        }
+      }
+    }
+
+    if (!matchedHeader) continue;
+
+    // If banner didn't cross gutter itself, verify the opposite side isn't mid-question across y
+    if (!crossesGutter) {
+      const rightMidQuestion = sorted.some(
+        (it) =>
+          it.x >= gutterX - 2 &&
+          Math.abs(it.baselineY - y) <= 16 &&
+          !isSectionOrSubjectHeaderLine(it.str) &&
+          !isSectionInstructionProseLine(it.str)
+      );
+      if (rightMidQuestion) continue;
+    }
+
+    // Require genuine anchors above and below so top/bottom page titles don't trigger empty zones
+    const bandHasAnchor = (b: TextItemBox[]): boolean => {
+      const left = b.filter((it) => it.x < gutterX);
+      const right = b.filter((it) => it.x >= gutterX - 4);
+      return [left, right].some((part) => {
+        if (part.length === 0) return false;
+        const t = joinLine(part).text;
+        return (
+          matchQuestionAnchorText(t, 'NUMBERED')?.style === 'DOT' ||
+          matchQuestionAnchorText(t, 'EXPLICIT_Q') !== null
+        );
+      });
+    };
+
+    const hasAnchorAbove = bands.some((b) => b[0].baselineY < y - 28 && bandHasAnchor(b));
+    const hasAnchorBelow = bands.some((b) => b[0].baselineY > y + 10 && bandHasAnchor(b));
+
+    if (hasAnchorAbove && hasAnchorBelow) {
+      const splitY = Math.max(yMin, Math.round(y - bannerFontH - 8));
+      if (splitYs.length === 0 || splitY - splitYs[splitYs.length - 1] >= Math.round(pageHeight * 0.12)) {
+        splitYs.push(splitY);
+      }
+    }
+  }
+
+  return splitYs;
 }
 
 /**

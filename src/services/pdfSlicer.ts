@@ -22,13 +22,18 @@ import {
 } from './offlineOcrSlicer';
 import {
   AnchorCandidate,
+  AnchorStyle,
   detectContentBottomY,
+  detectPageSectionSplitYs,
   detectTwoColumnFromTextItems,
+  getDominantAnchorStyle,
   isInstructionOrFrontMatterPage,
+  isSectionInstructionProseLine,
   isSectionOrSubjectHeaderLine,
   isTrailingPromoLine,
   matchQuestionAnchorText,
   selectConsistentQuestionAnchors,
+  stripLeadingBoxChars,
   TextItemBox,
 } from './pdfLayoutAlgorithms';
 
@@ -49,6 +54,7 @@ export interface SlicerOptions {
   model?: string;
   fallbackModel?: string;
   useAiVision?: boolean;
+  preferredPresetId?: string;
   onProgress?: (pct: number, msg: string) => void;
 }
 
@@ -67,7 +73,9 @@ interface PageData {
   contentBottomY: number;
   gutterX: number;
   isTwoColumn: boolean;
+  hasSolidDivider: boolean;
   colBounds: Array<[number, number]>; // [ [xmin, xmax], [xmin, xmax] ]
+  zoneBounds: Array<[number, number]>; // Horizontal Subject/Section bands [ [ymin, ymax], ... ]
   textItems: TextItemBox[];
   rawText: string;
 }
@@ -75,9 +83,11 @@ interface PageData {
 interface QuestionAnchor {
   qNum: number;
   pageIndex: number; // 0-based index in pages array
+  zoneIdx: number;   // 0-based horizontal zone inside page
   colIdx: number;    // 0 or 1
   topY: number;      // Y in canvas pixels
   colBounds: [number, number];
+  yRange: [number, number];
 }
 
 /**
@@ -146,7 +156,7 @@ export async function slicePDFWithGeminiVision(
     const rawText = (textContent.items as any[]).map((it) => it.str).join(' ');
 
     // Detect Dynamic Gutter & 1-Col vs 2-Col
-    const { gutterX, isTwoColumn, colBounds } = detectPageGutterAndColumns(canvas, textItems);
+    const { gutterX, isTwoColumn, hasSolidDivider, colBounds } = detectPageGutterAndColumns(canvas, textItems);
 
     pages.push({
       pageNumber: i,
@@ -156,7 +166,9 @@ export async function slicePDFWithGeminiVision(
       contentBottomY,
       gutterX,
       isTwoColumn,
+      hasSolidDivider,
       colBounds,
+      zoneBounds: [[0, canvas.height]],
       textItems,
       rawText,
     });
@@ -166,24 +178,48 @@ export async function slicePDFWithGeminiVision(
   }
 
   // Document-level column consistency: if paper is predominantly 1-column (>= 65% of body pages),
-  // collapse any rare false 2-col page (e.g. a Matching List table) that has 0 right-col question starts.
+  // collapse any rare false 2-col page (e.g. a Matching List table) that has 0 right-col question starts
+  // unless that page has an explicit solid vertical column divider.
   const bodyPages = pages.filter((p) => p.textItems.length >= 20 && !isInstructionOrFrontMatterPage(p.rawText));
   const oneColBodyCount = bodyPages.filter((p) => !p.isTwoColumn).length;
   if (bodyPages.length >= 3 && oneColBodyCount / bodyPages.length >= 0.65) {
     for (const p of pages) {
-      if (!p.isTwoColumn || p.colBounds.length < 2) continue;
+      if (!p.isTwoColumn || p.colBounds.length < 2 || p.hasSolidDivider) continue;
       const rightStart = p.colBounds[1][0];
       const rightItems = p.textItems.filter((it) => it.x >= rightStart - 4);
       const rightLines = groupTextIntoLines(rightItems);
-      const rightQStarts = rightLines.filter(
-        (l) =>
-          matchQuestionAnchorText(l.text, 'NUMBERED') !== null ||
-          matchQuestionAnchorText(l.text, 'EXPLICIT_Q') !== null
-      ).length;
+      const rightQStarts = rightLines.filter((l) => {
+        if (matchQuestionAnchorText(l.text, 'EXPLICIT_Q') !== null) return true;
+        return matchQuestionAnchorText(l.text, 'NUMBERED')?.style === 'DOT';
+      }).length;
       if (rightQStarts === 0) {
         p.isTwoColumn = false;
         p.colBounds = [[0, p.width]];
       }
+    }
+  }
+
+  // Split 2-column pages horizontally at mid-page Subject / Section transition banners
+  // so reading order flows cleanly across Zone 0 (Col 0 -> Col 1) then Zone 1 (Col 0 -> Col 1).
+  for (const p of pages) {
+    if (!p.isTwoColumn || p.colBounds.length < 2 || isInstructionOrFrontMatterPage(p.rawText)) {
+      p.zoneBounds = [[0, p.height]];
+      continue;
+    }
+    const splitYs = detectPageSectionSplitYs(p.textItems, p.width, p.height, p.gutterX);
+    if (splitYs.length === 0) {
+      p.zoneBounds = [[0, p.height]];
+    } else {
+      const bounds: Array<[number, number]> = [];
+      let prevY = 0;
+      for (const sy of splitYs) {
+        if (sy - prevY >= Math.round(p.height * 0.08)) {
+          bounds.push([prevY, sy]);
+          prevY = sy;
+        }
+      }
+      bounds.push([prevY, p.height]);
+      p.zoneBounds = bounds;
     }
   }
 
@@ -227,14 +263,14 @@ export async function slicePDFWithGeminiVision(
       }))
     );
 
-    // If any non-instruction page after cover had 0 digital text items (embedded image scan inside digital PDF),
-    // recover anchors on ONLY those image pages offline with Tesseract.
+    // If any non-instruction page after cover had 0 detected anchors and sparse digital text
+    // (embedded image scan or heavy math/diagram raster inside a digital PDF), recover offline with Tesseract.
     const imageOnlyPages = pages
       .map((p, idx) => ({ p, idx }))
       .filter(
         ({ p, idx }) =>
           idx >= 1 &&
-          p.textItems.length < 18 &&
+          p.textItems.length < 45 &&
           !isInstructionOrFrontMatterPage(p.rawText) &&
           !anchors.some((a) => a.pageIndex === idx)
       );
@@ -249,7 +285,8 @@ export async function slicePDFWithGeminiVision(
         const realPageIdx = imageOnlyPages[rec.pageIndex]?.idx;
         if (realPageIdx === undefined || seenQ.has(rec.qNum)) continue;
         seenQ.add(rec.qNum);
-        anchors.push({ ...rec, pageIndex: realPageIdx });
+        const zInfo = resolveAnchorZone(pages[realPageIdx], rec.topY);
+        anchors.push({ ...rec, pageIndex: realPageIdx, zoneIdx: zInfo.zoneIdx, yRange: zInfo.yRange });
       }
       anchors.sort((a, b) => a.qNum - b.qNum);
     }
@@ -277,7 +314,10 @@ export async function slicePDFWithGeminiVision(
       frontMatterTexts.push(...ocrResult.frontMatterTexts);
     }
     if (ocrResult.anchors.length > anchors.length) {
-      anchors = ocrResult.anchors;
+      anchors = ocrResult.anchors.map((a) => {
+        const zInfo = resolveAnchorZone(pages[a.pageIndex], a.topY);
+        return { ...a, zoneIdx: zInfo.zoneIdx, yRange: zInfo.yRange };
+      });
     }
 
     if (anchors.length === 0) {
@@ -297,12 +337,19 @@ export async function slicePDFWithGeminiVision(
     const page = pages[anchor.pageIndex];
 
     let questionCanvas: HTMLCanvasElement;
+    let stripEndY = page.contentBottomY;
 
-    // Case A: Next question is in the SAME column on the SAME page
-    if (nextAnchor && nextAnchor.pageIndex === anchor.pageIndex && nextAnchor.colIdx === anchor.colIdx) {
+    // Case A: Next question is in the SAME column, horizontal zone & page
+    if (
+      nextAnchor &&
+      nextAnchor.pageIndex === anchor.pageIndex &&
+      nextAnchor.zoneIdx === anchor.zoneIdx &&
+      nextAnchor.colIdx === anchor.colIdx
+    ) {
       const cropY1 = anchor.topY;
-      const rawCropY2 = Math.min(page.contentBottomY, nextAnchor.topY - 8);
+      const rawCropY2 = Math.min(page.contentBottomY, anchor.yRange[1], nextAnchor.topY - 8);
       const cropY2 = trimBeforeNextHeaderY(page, anchor.colBounds, cropY1 + 28, rawCropY2);
+      stripEndY = cropY2;
       const cropH = Math.max(40, cropY2 - cropY1);
       const cropW = anchor.colBounds[1] - anchor.colBounds[0];
 
@@ -324,11 +371,13 @@ export async function slicePDFWithGeminiVision(
         cropH
       );
     } else {
-      // Case B: Last question in this column/page -> Slice Strip 1 + check Strip 2 continuation
+      // Case B: Last question in this zone/column/page -> Slice Strip 1 + check safe continuation
       const strip1Y1 = anchor.topY;
-      const lastY = findLastContentY(page.canvas, anchor.colBounds, strip1Y1, page.contentBottomY);
-      const rawStrip1Y2 = Math.min(page.contentBottomY, lastY);
-      const strip1Y2 = trimBeforeNextHeaderY(page, anchor.colBounds, strip1Y1 + 28, rawStrip1Y2);
+      const maxZoneY = Math.min(page.contentBottomY, anchor.yRange[1]);
+      const lastY = findLastContentY(page.canvas, anchor.colBounds, strip1Y1, maxZoneY);
+      const rawStrip1Y2 = Math.min(maxZoneY, lastY);
+      const strip1Y2 = trimBeforeNextHeaderY(page, anchor.colBounds, strip1Y1 + 28, rawStrip1Y2, !nextAnchor);
+      stripEndY = strip1Y2;
       const strip1H = Math.max(40, strip1Y2 - strip1Y1);
       const strip1W = anchor.colBounds[1] - anchor.colBounds[0];
 
@@ -350,15 +399,44 @@ export async function slicePDFWithGeminiVision(
         strip1H
       );
 
-      // Check if continuation exists at top of next column or next page
+      // Check if continuation exists at top of next column/zone/page (never across an earlier Subject/Section break or another question start!)
       let continuationCanvas: HTMLCanvasElement | null = null;
 
       if (nextAnchor) {
         const nextColPage = pages[nextAnchor.pageIndex];
         const nextColBounds = nextAnchor.colBounds;
-        const contY1 = Math.round(nextColPage.height * 0.04);
+        let contY1 = Math.max(Math.round(nextColPage.height * 0.04), nextAnchor.yRange[0]);
         const rawContY2 = Math.max(contY1, nextAnchor.topY - 8);
+
+        // If an earlier Subject/Section header precedes nextAnchor inside [contY1 .. rawContY2],
+        // text above that header belongs to the PREVIOUS section (e.g. Q25 above CHEMISTRY -> Q29), not anchor!
+        const colItemsBeforeNext = nextColPage.textItems.filter(
+          (it) =>
+            it.x >= nextColBounds[0] - 4 &&
+            it.x < nextColBounds[1] + 4 &&
+            it.baselineY >= contY1 &&
+            it.baselineY <= rawContY2
+        );
+        const colLinesBeforeNext = groupTextIntoLines(colItemsBeforeNext);
+        for (const l of colLinesBeforeNext) {
+          if (isSectionOrSubjectHeaderLine(l.text)) {
+            contY1 = Math.max(contY1, Math.round(l.baselineY + 8));
+          }
+        }
+
         const contY2 = trimBeforeNextHeaderY(nextColPage, nextColBounds, contY1, rawContY2);
+        const remainingLines = colLinesBeforeNext.filter(
+          (l) => l.baselineY >= contY1 && l.baselineY <= contY2
+        );
+        const nextColW = nextColBounds[1] - nextColBounds[0];
+        const containsOtherQuestionStart = remainingLines.some((l) => {
+          if (l.x > nextColBounds[0] + nextColW * 0.36) return false;
+          const exp = matchQuestionAnchorText(l.text, 'EXPLICIT_Q');
+          const num = matchQuestionAnchorText(l.text, 'NUMBERED');
+          const matchedQ = exp?.localQ ?? (num?.style === 'DOT' ? num.localQ : null);
+          return matchedQ !== null && matchedQ !== anchor.qNum;
+        });
+
         const trimmedAtHeader = contY2 < rawContY2;
         const hasTextBeforeHeader =
           !trimmedAtHeader ||
@@ -371,6 +449,7 @@ export async function slicePDFWithGeminiVision(
           );
 
         if (
+          !containsOtherQuestionStart &&
           contY2 - contY1 > 28 &&
           (hasTextBeforeHeader || contY2 - contY1 > 80) &&
           hasNonWhiteContent(nextColPage.canvas, nextColBounds, contY1, contY2)
@@ -414,10 +493,30 @@ export async function slicePDFWithGeminiVision(
             contPage.contentBottomY,
             findLastContentY(contPage.canvas, contColBounds, contY1, contPage.contentBottomY)
           );
-          const contY2 = trimBeforeNextHeaderY(contPage, contColBounds, contY1, rawContY2);
+          const contY2 = trimBeforeNextHeaderY(contPage, contColBounds, contY1, rawContY2, true);
+          const contLines = groupTextIntoLines(
+            contPage.textItems.filter(
+              (it) =>
+                it.x >= contColBounds[0] - 4 &&
+                it.x < contColBounds[1] + 4 &&
+                it.baselineY >= contY1 &&
+                it.baselineY <= contY2
+            )
+          );
+          const contW = contColBounds[1] - contColBounds[0];
+          const containsOtherQuestionStart = contLines.some((l) => {
+            if (l.x > contColBounds[0] + contW * 0.36) return false;
+            const exp = matchQuestionAnchorText(l.text, 'EXPLICIT_Q');
+            const num = matchQuestionAnchorText(l.text, 'NUMBERED');
+            const matchedQ = exp?.localQ ?? (num?.style === 'DOT' ? num.localQ : null);
+            return matchedQ !== null && matchedQ !== anchor.qNum;
+          });
 
-          if (contY2 - contY1 > 28 && hasNonWhiteContent(contPage.canvas, contColBounds, contY1, contY2)) {
-            const contW = contColBounds[1] - contColBounds[0];
+          if (
+            !containsOtherQuestionStart &&
+            contY2 - contY1 > 28 &&
+            hasNonWhiteContent(contPage.canvas, contColBounds, contY1, contY2)
+          ) {
             const contH = contY2 - contY1;
 
             continuationCanvas = document.createElement('canvas');
@@ -460,14 +559,36 @@ export async function slicePDFWithGeminiVision(
       }
     }
 
+    // Post-slice audit: flag unusually wide/narrow slivers OR crops containing an extra question anchor
+    const insideLines = groupTextIntoLines(
+      page.textItems.filter(
+        (it) =>
+          it.x >= anchor.colBounds[0] - 4 &&
+          it.x < anchor.colBounds[1] + 4 &&
+          it.baselineY >= anchor.topY + 26 &&
+          it.baselineY <= stripEndY - 6
+      )
+    );
+    const colWidth = anchor.colBounds[1] - anchor.colBounds[0];
+    const hasMergedOtherQuestion = insideLines.some((l) => {
+      if (l.x > anchor.colBounds[0] + colWidth * 0.28) return false;
+      const exp = matchQuestionAnchorText(l.text, 'EXPLICIT_Q');
+      const num = matchQuestionAnchorText(l.text, 'NUMBERED');
+      const otherQ = exp?.localQ ?? (num?.style === 'DOT' ? num.localQ : null);
+      return otherQ !== null && otherQ !== anchor.qNum && (otherQ >= 8 || Math.abs(otherQ - anchor.qNum) <= 5);
+    });
+
     // Auto-trim excess whitespace around borders
     const trimmed = autoTrimCanvas(questionCanvas, MARGIN_TRIM_PADDING);
     const blob = await canvasToWebpBlob(trimmed);
+    const aspectRatio = trimmed.width / trimmed.height;
+    const isFlagged = hasMergedOtherQuestion || aspectRatio < 0.25 || aspectRatio > 8.5 || aspectRatio === 0;
 
     sliceMap.set(anchor.qNum, {
       qNum: anchor.qNum,
       imageBlob: blob,
-      aspectRatio: trimmed.width / trimmed.height,
+      aspectRatio,
+      isFlagged,
       sourcePages: [anchor.pageIndex],
     });
 
@@ -484,9 +605,15 @@ export async function slicePDFWithGeminiVision(
     constantsBlob = await canvasToWebpBlob(pages[constantsPageIndex].canvas);
   }
 
-  // 5. Parse Instructions & Marking Scheme Locally
+  // 5. Parse Instructions & Marking Scheme Locally (with optional user upload preset override)
   onProgress(92, 'Generating marking scheme and subject mapping locally…');
-  const metadata = parseLocalPaperInstructions(frontMatterTexts, maxQNum, paperId, fileName);
+  const metadata = parseLocalPaperInstructions(
+    frontMatterTexts,
+    maxQNum,
+    paperId,
+    fileName,
+    options.preferredPresetId
+  );
   if (constantsPageIndex !== -1) {
     metadata.constantsPageIndex = constantsPageIndex;
   }
@@ -514,7 +641,7 @@ export async function slicePDFWithGeminiVision(
 function detectPageGutterAndColumns(
   canvas: HTMLCanvasElement,
   textItems: TextItemBox[]
-): { gutterX: number; isTwoColumn: boolean; colBounds: Array<[number, number]> } {
+): { gutterX: number; isTwoColumn: boolean; hasSolidDivider: boolean; colBounds: Array<[number, number]> } {
   const minX = Math.round(canvas.width * 0.42);
   const maxX = Math.round(canvas.width * 0.58);
   const sampleW = maxX - minX;
@@ -529,6 +656,7 @@ function detectPageGutterAndColumns(
     return {
       gutterX: Math.round(canvas.width / 2),
       isTwoColumn: false,
+      hasSolidDivider: false,
       colBounds: [[0, canvas.width]],
     };
   }
@@ -536,9 +664,12 @@ function detectPageGutterAndColumns(
   const data = imgData.data;
   const sampledRows = Math.ceil(sampleH / 4);
   const darkRatios: number[] = new Array(sampleW).fill(0);
+  const maxDarkRuns: number[] = new Array(sampleW).fill(0);
 
   for (let col = 0; col < sampleW; col++) {
     let darkCount = 0;
+    let curRun = 0;
+    let maxRun = 0;
     for (let row = 0; row < sampleH; row += 4) {
       const idx = (row * sampleW + col) * 4;
       const r = data[idx];
@@ -546,32 +677,38 @@ function detectPageGutterAndColumns(
       const b = data[idx + 2];
       if ((r + g + b) / 3 < 235) {
         darkCount++;
+        curRun++;
+        if (curRun > maxRun) maxRun = curRun;
+      } else {
+        curRun = 0;
       }
     }
     darkRatios[col] = darkCount / sampledRows;
+    maxDarkRuns[col] = maxRun * 4;
   }
 
-  // 1. Check for a vertical divider line near center (darkRatio > 0.45)
+  // 1. Check for a vertical divider line near center (including shorter dividers on final pages)
   const dividerCols: number[] = [];
   for (let col = 0; col < sampleW; col++) {
-    if (darkRatios[col] > 0.45) {
+    if (darkRatios[col] > 0.30 || maxDarkRuns[col] >= sampleH * 0.22) {
       dividerCols.push(col);
     }
   }
 
+  const hasSolidDivider = dividerCols.length > 0 && dividerCols.length <= 18;
   let pixelHasGutter = false;
   let pixelGutterX = Math.round(canvas.width / 2);
   let pixelLeftEnd = pixelGutterX - 4;
   let pixelRightStart = pixelGutterX + 4;
 
-  if (dividerCols.length > 0 && dividerCols.length <= 18) {
-    // Vertical divider line found — exclude the line itself with 6px padding on both sides
+  if (hasSolidDivider) {
+    // Vertical divider line found — exclude the line itself with 4px padding on both sides
     const divStart = minX + dividerCols[0];
     const divEnd = minX + dividerCols[dividerCols.length - 1];
     pixelHasGutter = true;
     pixelGutterX = Math.round((divStart + divEnd) / 2);
-    pixelLeftEnd = divStart - 6;
-    pixelRightStart = divEnd + 6;
+    pixelLeftEnd = divStart - 4;
+    pixelRightStart = divEnd + 4;
   } else {
     // 2. No vertical divider line: require a clean white band >= 14px wide across the page
     let bestStart = Math.round(sampleW / 2);
@@ -605,7 +742,8 @@ function detectPageGutterAndColumns(
   const textAnalysis = detectTwoColumnFromTextItems(
     textItems,
     canvas.width,
-    pixelHasGutter ? pixelGutterX : undefined
+    pixelHasGutter ? pixelGutterX : undefined,
+    hasSolidDivider
   );
 
   let isTwoColumn = false;
@@ -616,7 +754,10 @@ function detectPageGutterAndColumns(
   if (textAnalysis.hasTextSignal) {
     isTwoColumn = textAnalysis.isTwoColumn;
     if (isTwoColumn) {
-      if (pixelHasGutter && Math.abs(pixelGutterX - textAnalysis.gutterX) <= 32) {
+      if (
+        (hasSolidDivider && Math.abs(pixelGutterX - textAnalysis.gutterX) <= 64) ||
+        (pixelHasGutter && Math.abs(pixelGutterX - textAnalysis.gutterX) <= 32)
+      ) {
         detectedGutterX = pixelGutterX;
         leftEnd = pixelLeftEnd;
         rightStart = pixelRightStart;
@@ -642,6 +783,7 @@ function detectPageGutterAndColumns(
     return {
       gutterX: detectedGutterX,
       isTwoColumn: true,
+      hasSolidDivider,
       colBounds: [
         [0, safeLeftEnd],
         [safeRightStart, canvas.width],
@@ -652,6 +794,7 @@ function detectPageGutterAndColumns(
   return {
     gutterX: Math.round(canvas.width / 2),
     isTwoColumn: false,
+    hasSolidDivider: false,
     colBounds: [[0, canvas.width]],
   };
 }
@@ -679,20 +822,28 @@ function groupTextIntoLines(
   return lineGroups
     .map((g) => {
       g.items.sort((a, b) => a.x - b.x);
+      let startIdx = 0;
+      if (
+        g.items.length > 1 &&
+        /^[|│┃¦]+$/.test(g.items[0].str.trim()) &&
+        g.items[1].x - (g.items[0].x + g.items[0].width) > 4
+      ) {
+        startIdx = 1;
+      }
 
       // Join items with a single space only when there is a horizontal gap > 2px
-      let text = g.items[0].str;
-      for (let i = 1; i < g.items.length; i++) {
+      let text = g.items[startIdx].str;
+      for (let i = startIdx + 1; i < g.items.length; i++) {
         const prev = g.items[i - 1];
         const curr = g.items[i];
         const gap = curr.x - (prev.x + prev.width);
         text += gap > 2 ? ' ' + curr.str : curr.str;
       }
 
-      const fontHeight = Math.max(...g.items.map((i) => i.height));
+      const fontHeight = Math.max(...g.items.slice(startIdx).map((i) => i.height));
 
       return {
-        x: g.items[0].x,
+        x: g.items[startIdx].x,
         baselineY: g.baselineY,
         fontHeight,
         text: text.replace(/\s+/g, ' ').trim(),
@@ -706,7 +857,8 @@ function trimBeforeNextHeaderY(
   page: PageData,
   colBounds: [number, number],
   scanStartY: number,
-  yEnd: number
+  yEnd: number,
+  isColumnTail: boolean = false
 ): number {
   if (yEnd <= scanStartY || page.textItems.length === 0) return yEnd;
 
@@ -718,34 +870,117 @@ function trimBeforeNextHeaderY(
       it.baselineY >= scanStartY &&
       it.baselineY <= yEnd + 4
   );
-  if (itemsInBand.length === 0) return yEnd;
 
   const lines = groupTextIntoLines(itemsInBand);
-  for (const line of lines) {
-    if (isSectionOrSubjectHeaderLine(line.text)) {
-      const approxTop = Math.max(0, Math.round(line.baselineY - line.fontHeight - 6));
+
+  // Also check contiguous page-wide banners overlapping this column (never merge separate Col 0 & Col 1 prose!)
+  const wideItemsInBand = page.textItems.filter(
+    (it) => it.baselineY >= scanStartY && it.baselineY <= yEnd + 4
+  );
+  const maxWideGap = Math.max(40, Math.round(page.width * 0.04));
+  const wideGroups: Array<{ minX: number; maxX: number; baselineY: number; fontHeight: number; text: string }> = [];
+  if (wideItemsInBand.length > 0) {
+    const sortedWide = [...wideItemsInBand].sort((a, b) => a.baselineY - b.baselineY || a.x - b.x);
+    const curGroups: TextItemBox[][] = [];
+    for (const it of sortedWide) {
+      const grp = curGroups.find((g) => Math.abs(g[0].baselineY - it.baselineY) <= 10);
+      if (grp) grp.push(it);
+      else curGroups.push([it]);
+    }
+    for (const grp of curGroups) {
+      grp.sort((a, b) => a.x - b.x);
+      // Split into contiguous clusters so left column & right column lines don't join across gutter
+      const clusters: TextItemBox[][] = [[grp[0]]];
+      for (let i = 1; i < grp.length; i++) {
+        const prev = grp[i - 1];
+        const curr = grp[i];
+        if (curr.x - (prev.x + Math.max(2, prev.width)) > maxWideGap) {
+          clusters.push([curr]);
+        } else {
+          clusters[clusters.length - 1].push(curr);
+        }
+      }
+      for (const cluster of clusters) {
+        const minX = cluster[0].x;
+        const last = cluster[cluster.length - 1];
+        const maxX = last.x + last.width;
+        if (minX < colMinX - 8 && maxX > colMinX + 20 && minX <= colMaxX - 4) {
+          let txt = cluster[0].str;
+          for (let i = 1; i < cluster.length; i++) {
+            const gap = cluster[i].x - (cluster[i - 1].x + cluster[i - 1].width);
+            txt += gap > 2 ? ' ' + cluster[i].str : cluster[i].str;
+          }
+          wideGroups.push({
+            minX,
+            maxX,
+            baselineY: cluster[0].baselineY,
+            fontHeight: Math.max(...cluster.map((i) => i.height)),
+            text: txt.replace(/\s+/g, ' ').trim(),
+          });
+        }
+      }
+    }
+  }
+
+  const trimAtLine = (baselineY: number, fontHeight: number, text: string): number | null => {
+    if (isSectionOrSubjectHeaderLine(text)) {
+      const approxTop = Math.max(0, Math.round(baselineY - fontHeight - 6));
       const snapped = snapToNearestWhiteGap(page.canvas, colBounds, approxTop, 14, 4);
       return Math.min(yEnd, snapped);
     }
 
-    if (isTrailingPromoLine(line.text)) {
-      // Locate the last real question text line BEFORE this promo footer, then stop cleanly below it
-      // (skipping detached QR codes + helpline banners at the end of the paper).
-      const prevLines = lines.filter((l) => l.baselineY < line.baselineY && !isTrailingPromoLine(l.text));
+    if (baselineY >= page.height * 0.45 && isTrailingPromoLine(text)) {
+      const prevLines = lines.filter((l) => l.baselineY < baselineY && !isTrailingPromoLine(l.text));
       const lastRealTextBottom =
         prevLines.length > 0
           ? Math.round(prevLines[prevLines.length - 1].baselineY + 28)
-          : Math.round(line.baselineY - line.fontHeight - 10);
+          : Math.round(baselineY - fontHeight - 10);
       const wideBlankAbovePromo = findWideBlankGapInRange(
         page.canvas,
         colBounds,
         lastRealTextBottom,
-        Math.round(line.baselineY - line.fontHeight - 8),
+        Math.round(baselineY - fontHeight - 8),
         34
       );
       return Math.min(yEnd, wideBlankAbovePromo ?? Math.max(scanStartY, lastRealTextBottom));
     }
+
+    return null;
+  };
+
+  for (const line of lines) {
+    const trimmedY = trimAtLine(line.baselineY, line.fontHeight, line.text);
+    if (trimmedY !== null) return trimmedY;
   }
+
+  for (const wline of wideGroups) {
+    const trimmedY = trimAtLine(wline.baselineY, wline.fontHeight, wline.text);
+    if (trimmedY !== null) return trimmedY;
+  }
+
+  // On column tails with zero digital text below the last text line, trim detached raster QR/promo boxes
+  // separated by a tall blank horizontal void (>= ~4.2% of page height).
+  if (isColumnTail && lines.length > 0) {
+    const meaningfulLines = lines.filter(
+      (l) => stripLeadingBoxChars(l.text).length >= 2 && !isTrailingPromoLine(l.text)
+    );
+    const lastTextLine = meaningfulLines[meaningfulLines.length - 1] ?? lines[lines.length - 1];
+    const lastRealTextBottom = Math.round(lastTextLine.baselineY + 26);
+    const minDetachedVoid = Math.max(92, Math.round(page.height * 0.042));
+    if (yEnd - lastRealTextBottom >= minDetachedVoid) {
+      const wideBlankBeforeGraphic = findWideBlankGapInRange(
+        page.canvas,
+        colBounds,
+        lastRealTextBottom,
+        yEnd,
+        minDetachedVoid
+      );
+      if (wideBlankBeforeGraphic !== null) {
+        return Math.min(yEnd, wideBlankBeforeGraphic);
+      }
+    }
+  }
+
   return yEnd;
 }
 
@@ -1000,7 +1235,26 @@ export async function slicePDF(
 // ============================================================
 
 interface RichAnchorCandidate extends AnchorCandidate {
+  zoneIdx: number;
   colBounds: [number, number];
+  yRange: [number, number];
+}
+
+function resolveAnchorZone(
+  page: PageData | undefined,
+  topY: number
+): { zoneIdx: number; yRange: [number, number] } {
+  if (!page || page.zoneBounds.length === 0) {
+    return { zoneIdx: 0, yRange: [0, page?.height ?? 3000] };
+  }
+  for (let z = 0; z < page.zoneBounds.length; z++) {
+    const [zY1, zY2] = page.zoneBounds[z];
+    if (topY >= zY1 && topY < zY2) {
+      return { zoneIdx: z, yRange: [zY1, zY2] };
+    }
+  }
+  const lastIdx = page.zoneBounds.length - 1;
+  return { zoneIdx: lastIdx, yRange: page.zoneBounds[lastIdx] };
 }
 
 function detectLocalQuestionAnchors(
@@ -1020,49 +1274,63 @@ function detectLocalQuestionAnchors(
     }
 
     let foundCandidateOnPage = false;
+    const zones = page.zoneBounds.length > 0 ? page.zoneBounds : ([[0, page.height]] as Array<[number, number]>);
 
-    for (let cIdx = 0; cIdx < page.colBounds.length; cIdx++) {
-      const [colMinX, colMaxX] = page.colBounds[cIdx];
-      const colItems = page.textItems.filter(
-        (it) => it.x >= colMinX - 4 && it.x < colMaxX + 4
-      );
-      if (colItems.length === 0) continue;
+    for (let zIdx = 0; zIdx < zones.length; zIdx++) {
+      const [zY1, zY2] = zones[zIdx];
 
-      const lines = groupTextIntoLines(colItems);
-      const sortedXs = lines.map((l) => l.x).sort((a, b) => a - b);
-      const colLeftMargin = sortedXs[Math.floor(sortedXs.length * 0.05)] ?? colMinX;
-      colMargins.set(`${pIdx}:${cIdx}`, colLeftMargin);
-
-      // Tighter left-margin band prevents matching indented formula/option numbers mid-column
-      const colW = colMaxX - colMinX;
-      const maxAllowedX = Math.min(
-        colMinX + Math.round(colW * 0.32),
-        colLeftMargin + Math.max(55, Math.round(page.width * 0.07))
-      );
-
-      for (const line of lines) {
-        if (line.x > maxAllowedX) continue;
-        const matched = matchQuestionAnchorText(line.text, mode);
-        if (!matched) continue;
-
-        foundCandidateOnPage = true;
-        const rawTopY = Math.max(
-          Math.round(page.height * 0.04),
-          Math.round(line.baselineY - line.fontHeight - 3)
+      for (let cIdx = 0; cIdx < page.colBounds.length; cIdx++) {
+        const [colMinX, colMaxX] = page.colBounds[cIdx];
+        const colItems = page.textItems.filter(
+          (it) =>
+            it.x >= colMinX - 4 &&
+            it.x < colMaxX + 4 &&
+            it.baselineY >= zY1 &&
+            it.baselineY < zY2
         );
-        const topY = snapToNearestWhiteGap(page.canvas, [colMinX, colMaxX], rawTopY, 10, 4);
+        if (colItems.length === 0) continue;
 
-        rawCandidates.push({
-          localQ: matched.localQ,
-          style: matched.style,
-          pageIndex: pIdx,
-          colIdx: cIdx,
-          topY,
-          baselineY: line.baselineY,
-          x: line.x,
-          xOffsetFromMargin: Math.max(0, line.x - colLeftMargin),
-          colBounds: [colMinX, colMaxX],
-        });
+        const lines = groupTextIntoLines(colItems);
+        const substantiveLines = lines.filter((l) => stripLeadingBoxChars(l.text).length >= 2);
+        const marginPool = substantiveLines.length >= 3 ? substantiveLines : lines;
+        const sortedXs = marginPool.map((l) => l.x).sort((a, b) => a - b);
+        const colLeftMargin = sortedXs[Math.floor(sortedXs.length * 0.05)] ?? colMinX;
+        colMargins.set(`${pIdx}:${zIdx}:${cIdx}`, colLeftMargin);
+
+        // Tighter left-margin band prevents matching indented formula/option numbers mid-column
+        const colW = colMaxX - colMinX;
+        const maxAllowedX = Math.min(
+          colMinX + Math.round(colW * 0.35),
+          colLeftMargin + Math.max(68, Math.round(page.width * 0.085))
+        );
+
+        for (const line of lines) {
+          if (line.x > maxAllowedX) continue;
+          const matched = matchQuestionAnchorText(line.text, mode);
+          if (!matched) continue;
+
+          foundCandidateOnPage = true;
+          const rawTopY = Math.max(
+            zY1,
+            Math.round(page.height * 0.04),
+            Math.round(line.baselineY - line.fontHeight - 3)
+          );
+          const topY = snapToNearestWhiteGap(page.canvas, [colMinX, colMaxX], rawTopY, 10, 4);
+
+          rawCandidates.push({
+            localQ: matched.localQ,
+            style: matched.style,
+            pageIndex: pIdx,
+            zoneIdx: zIdx,
+            colIdx: cIdx,
+            topY,
+            baselineY: line.baselineY,
+            x: line.x,
+            xOffsetFromMargin: Math.max(0, line.x - colLeftMargin),
+            colBounds: [colMinX, colMaxX],
+            yRange: [zY1, zY2],
+          });
+        }
       }
     }
 
@@ -1071,18 +1339,42 @@ function detectLocalQuestionAnchors(
     }
   }
 
+  // Always capture structural header/section/instruction lines across pages (even if Q1 starts on Page 1)
+  const structuralHeaderLines: string[] = [];
+  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+    const p = pages[pIdx];
+    const pLines = groupTextIntoLines(p.textItems);
+    for (const l of pLines) {
+      if (
+        (pIdx === 0 && l.baselineY < p.height * 0.28) ||
+        isSectionOrSubjectHeaderLine(l.text) ||
+        isSectionInstructionProseLine(l.text)
+      ) {
+        structuralHeaderLines.push(l.text);
+      }
+    }
+  }
+  if (structuralHeaderLines.length > 0) {
+    frontMatterTexts.push(structuralHeaderLines.join(' \n '));
+  } else if (frontMatterTexts.length === 0 && pages.length > 0) {
+    frontMatterTexts.push(pages[0].rawText);
+  }
+
   // Outlier-resistant DP sequence selector (rejects stray jumps like 7 -> 14 skipping 8..13)
   const selected = selectConsistentQuestionAnchors(rawCandidates);
   let anchors: QuestionAnchor[] = selected.map((s) => ({
     qNum: s.qNum,
     pageIndex: s.pageIndex,
+    zoneIdx: s.zoneIdx,
     colIdx: s.colIdx,
     topY: s.topY,
     colBounds: s.colBounds,
+    yRange: s.yRange,
   }));
 
   // Digital gap recovery: scan raw TextItems inside any remaining Q gaps (e.g. tight kerning / stacked fractions)
-  anchors = recoverDigitalGapAnchors(pages, anchors, mode, colMargins);
+  const dominantStyle = getDominantAnchorStyle(rawCandidates);
+  anchors = recoverDigitalGapAnchors(pages, anchors, mode, colMargins, dominantStyle);
 
   return { anchors, frontMatterTexts };
 }
@@ -1095,49 +1387,141 @@ function recoverDigitalGapAnchors(
   pages: PageData[],
   anchors: QuestionAnchor[],
   mode: 'EXPLICIT_Q' | 'NUMBERED',
-  colMargins: Map<string, number>
+  colMargins: Map<string, number>,
+  dominantStyle: AnchorStyle | null
 ): QuestionAnchor[] {
   if (anchors.length < 2) return anchors;
 
-  // Build ordered column slots skipping instruction pages
-  const slots: Array<{ pageIndex: number; colIdx: number; colBounds: [number, number] }> = [];
+  // Build ordered (page, horizontal zone, column) slots skipping instruction pages
+  const slots: Array<{
+    pageIndex: number;
+    zoneIdx: number;
+    colIdx: number;
+    colBounds: [number, number];
+    yRange: [number, number];
+  }> = [];
   for (let pIdx = 0; pIdx < pages.length; pIdx++) {
     if (isInstructionOrFrontMatterPage(pages[pIdx].rawText)) continue;
-    for (let cIdx = 0; cIdx < pages[pIdx].colBounds.length; cIdx++) {
-      slots.push({ pageIndex: pIdx, colIdx: cIdx, colBounds: pages[pIdx].colBounds[cIdx] });
+    const zones = pages[pIdx].zoneBounds.length > 0
+      ? pages[pIdx].zoneBounds
+      : ([[0, pages[pIdx].height]] as Array<[number, number]>);
+    for (let zIdx = 0; zIdx < zones.length; zIdx++) {
+      for (let cIdx = 0; cIdx < pages[pIdx].colBounds.length; cIdx++) {
+        slots.push({
+          pageIndex: pIdx,
+          zoneIdx: zIdx,
+          colIdx: cIdx,
+          colBounds: pages[pIdx].colBounds[cIdx],
+          yRange: zones[zIdx],
+        });
+      }
     }
   }
-  const slotPos = (pIdx: number, cIdx: number) =>
-    slots.findIndex((s) => s.pageIndex === pIdx && s.colIdx === cIdx);
+  const slotPos = (pIdx: number, zIdx: number, cIdx: number) =>
+    slots.findIndex((s) => s.pageIndex === pIdx && s.zoneIdx === zIdx && s.colIdx === cIdx);
 
-  const recovered: QuestionAnchor[] = [];
-  const sorted = [...anchors].sort((a, b) => a.qNum - b.qNum);
+  const isValidGapCandidate = (
+    item: TextItemBox,
+    page: PageData,
+    colBounds: [number, number],
+    colMargin: number,
+    targetQ: number
+  ): boolean => {
+    const cleaned = stripLeadingBoxChars(item.str);
+    if (!cleaned) return false;
 
-  for (let i = 0; i + 1 < sorted.length; i++) {
-    const prev = sorted[i];
-    const next = sorted[i + 1];
-    if (next.qNum - prev.qNum <= 1) continue;
+    const parsed =
+      matchQuestionAnchorText(cleaned, mode) ??
+      matchQuestionAnchorText(cleaned, mode === 'NUMBERED' ? 'EXPLICIT_Q' : 'NUMBERED');
 
-    const fromSlot = slotPos(prev.pageIndex, prev.colIdx);
-    const toSlot = slotPos(next.pageIndex, next.colIdx);
-    if (fromSlot < 0 || toSlot < fromSlot) continue;
+    if (parsed) {
+      // Never mistake "(3)" / "(4)" options for missing questions when paper predominantly uses "1." / "Q1"
+      if (
+        (dominantStyle === 'DOT' || dominantStyle === 'EXPLICIT_Q') &&
+        (parsed.style === 'PAREN_BOTH' || parsed.style === 'PAREN_RIGHT')
+      ) {
+        return false;
+      }
+      return parsed.localQ === targetQ;
+    }
 
-    // Gather raw text items in reading order inside the exact Y/column window
-    const windowItems: Array<{
-      item: TextItemBox;
-      pageIndex: number;
-      colIdx: number;
-      colBounds: [number, number];
-      colMargin: number;
-    }> = [];
+    // Fallback for split tokens (e.g. "3" followed closely by "." at column margin)
+    if (cleaned !== String(targetQ) && cleaned !== String(targetQ).padStart(2, '0')) {
+      return false;
+    }
+    if (item.x - colMargin > 34) return false;
 
+    const [colMinX, colMaxX] = colBounds;
+    const baselinePeers = page.textItems
+      .filter(
+        (other) =>
+          other !== item &&
+          other.x >= colMinX - 4 &&
+          other.x < colMaxX + 4 &&
+          Math.abs(other.baselineY - item.baselineY) <= 5
+      )
+      .sort((a, b) => a.x - b.x);
+
+    // Must not have genuine left-side tokens on the same baseline (ignoring pure border pipes or "Q")
+    const hasLeftWord = baselinePeers.some((other) => {
+      if (other.x + other.width > item.x + 2) return false;
+      const t = other.str.trim();
+      if (!t || /^[|│┃¦]+$/.test(t)) return false;
+      if (mode === 'EXPLICIT_Q' && /^(?:Q\.?|Ques\.?)$/i.test(t) && item.x - (other.x + other.width) <= 16) {
+        return false;
+      }
+      return true;
+    });
+    if (hasLeftWord) return false;
+
+    const rightPeer = baselinePeers.find((other) => other.x >= item.x - 1);
+    const rightTxt = rightPeer?.str.trim() ?? '';
+    if (
+      (dominantStyle === 'DOT' || dominantStyle === 'EXPLICIT_Q') &&
+      /^[)\]]/.test(rightTxt)
+    ) {
+      return false;
+    }
+    if (dominantStyle === 'DOT') {
+      // In DOT papers, plain "3" must either be followed by "." or have whitespace before prose (never "3/4" or "3x")
+      if (!rightPeer) return true;
+      const gap = rightPeer.x - (item.x + item.width);
+      return rightTxt.startsWith('.') || gap >= 4;
+    }
+    return true;
+  };
+
+  type WindowItem = {
+    item: TextItemBox;
+    pageIndex: number;
+    zoneIdx: number;
+    colIdx: number;
+    colBounds: [number, number];
+    yRange: [number, number];
+    colMargin: number;
+  };
+
+  const gatherWindowItems = (
+    fromSlot: number,
+    toSlot: number,
+    firstMinY: number,
+    lastMaxY: number | null
+  ): WindowItem[] => {
+    const items: WindowItem[] = [];
     for (let sIdx = fromSlot; sIdx <= toSlot; sIdx++) {
       const slot = slots[sIdx];
       const page = pages[slot.pageIndex];
       const [colMinX, colMaxX] = slot.colBounds;
-      const colMargin = colMargins.get(`${slot.pageIndex}:${slot.colIdx}`) ?? colMinX;
-      const yMin = sIdx === fromSlot ? prev.topY + 18 : Math.round(page.height * 0.04);
-      const yMax = sIdx === toSlot ? next.topY - 6 : page.contentBottomY;
+      const colMargin =
+        colMargins.get(`${slot.pageIndex}:${slot.zoneIdx}:${slot.colIdx}`) ?? colMinX;
+      const yMin = Math.max(
+        slot.yRange[0],
+        sIdx === fromSlot ? firstMinY : Math.round(page.height * 0.04)
+      );
+      const yMax = Math.min(
+        slot.yRange[1],
+        sIdx === toSlot && lastMaxY !== null ? lastMaxY : page.contentBottomY
+      );
 
       const itemsInCol = page.textItems
         .filter(
@@ -1151,33 +1535,43 @@ function recoverDigitalGapAnchors(
         .sort((a, b) => a.baselineY - b.baselineY || a.x - b.x);
 
       for (const item of itemsInCol) {
-        windowItems.push({
+        items.push({
           item,
           pageIndex: slot.pageIndex,
+          zoneIdx: slot.zoneIdx,
           colIdx: slot.colIdx,
           colBounds: slot.colBounds,
+          yRange: slot.yRange,
           colMargin,
         });
       }
     }
+    return items;
+  };
+
+  const recovered: QuestionAnchor[] = [];
+  const sorted = [...anchors].sort((a, b) => a.qNum - b.qNum);
+
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    const prev = sorted[i];
+    const next = sorted[i + 1];
+    if (next.qNum - prev.qNum <= 1) continue;
+
+    const fromSlot = slotPos(prev.pageIndex, prev.zoneIdx, prev.colIdx);
+    const toSlot = slotPos(next.pageIndex, next.zoneIdx, next.colIdx);
+    if (fromSlot < 0 || toSlot < fromSlot) continue;
+
+    const windowItems = gatherWindowItems(fromSlot, toSlot, prev.topY + 18, next.topY - 6);
 
     let searchIdx = 0;
     for (let q = prev.qNum + 1; q < next.qNum; q++) {
       for (let k = searchIdx; k < windowItems.length; k++) {
         const entry = windowItems[k];
-        const parsed =
-          matchQuestionAnchorText(entry.item.str, mode) ??
-          matchQuestionAnchorText(entry.item.str, mode === 'NUMBERED' ? 'EXPLICIT_Q' : 'NUMBERED');
-        const tok = entry.item.str.trim();
-        const exactPlainNum =
-          tok === String(q) || tok === String(q).padStart(2, '0') ? q : null;
-
-        const matchedNum = parsed?.localQ ?? exactPlainNum;
-        if (matchedNum !== q) continue;
-        if (exactPlainNum !== null && entry.item.x - entry.colMargin > 34) continue;
-
         const page = pages[entry.pageIndex];
+        if (!isValidGapCandidate(entry.item, page, entry.colBounds, entry.colMargin, q)) continue;
+
         const rawTopY = Math.max(
+          entry.yRange[0],
           Math.round(page.height * 0.04),
           Math.round(entry.item.baselineY - entry.item.height - 3)
         );
@@ -1186,13 +1580,54 @@ function recoverDigitalGapAnchors(
         recovered.push({
           qNum: q,
           pageIndex: entry.pageIndex,
+          zoneIdx: entry.zoneIdx,
           colIdx: entry.colIdx,
           topY,
           colBounds: entry.colBounds,
+          yRange: entry.yRange,
         });
         searchIdx = k + 1;
         break;
       }
+    }
+  }
+
+  // Trailing tail scan: recover up to 4 missed questions after the final anchor (e.g. Q74, Q75)
+  const last = sorted[sorted.length - 1];
+  const lastSlot = slotPos(last.pageIndex, last.zoneIdx, last.colIdx);
+  if (lastSlot >= 0) {
+    const tailItems = gatherWindowItems(lastSlot, slots.length - 1, last.topY + 18, null);
+
+    let searchIdx = 0;
+    for (let offset = 1; offset <= 4; offset++) {
+      const targetQ = last.qNum + offset;
+      let foundTail = false;
+      for (let k = searchIdx; k < tailItems.length; k++) {
+        const entry = tailItems[k];
+        const page = pages[entry.pageIndex];
+        if (!isValidGapCandidate(entry.item, page, entry.colBounds, entry.colMargin, targetQ)) continue;
+
+        const rawTopY = Math.max(
+          entry.yRange[0],
+          Math.round(page.height * 0.04),
+          Math.round(entry.item.baselineY - entry.item.height - 3)
+        );
+        const topY = snapToNearestWhiteGap(page.canvas, entry.colBounds, rawTopY, 10, 4);
+
+        recovered.push({
+          qNum: targetQ,
+          pageIndex: entry.pageIndex,
+          zoneIdx: entry.zoneIdx,
+          colIdx: entry.colIdx,
+          topY,
+          colBounds: entry.colBounds,
+          yRange: entry.yRange,
+        });
+        searchIdx = k + 1;
+        foundTail = true;
+        break;
+      }
+      if (!foundTail) break;
     }
   }
 
@@ -1380,7 +1815,13 @@ async function sliceWithGeminiVisionLayout(
   const maxQNum = slices.length > 0 ? Math.max(...slices.map((s) => s.qNum)) : 0;
   const metadata = schemeMeta
     ? { ...schemeMeta, totalQuestions: maxQNum || schemeMeta.totalQuestions }
-    : parseLocalPaperInstructions(pages.slice(0, 2).map((p) => p.rawText), maxQNum, paperId, fileName);
+    : parseLocalPaperInstructions(
+        pages.slice(0, 2).map((p) => p.rawText),
+        maxQNum,
+        paperId,
+        fileName,
+        options.preferredPresetId
+      );
 
   for (const sl of slices) {
     const assigned = findSubjectAndSectionForQNum(sl.qNum, metadata);
@@ -1450,7 +1891,13 @@ async function sliceFallbackPageColumns(
     constantsBlob = await canvasToWebpBlob(pages[constantsIdx].canvas);
   }
 
-  const metadata = parseLocalPaperInstructions(frontMatterTexts, slices.length, paperId, fileName);
+  const metadata = parseLocalPaperInstructions(
+    frontMatterTexts,
+    slices.length,
+    paperId,
+    fileName,
+    options.preferredPresetId
+  );
   onProgress(100, `Loaded ${slices.length} scanned page regions. Use Re-Crop or add a Gemini API key for automatic AI slicing.`);
   return {
     metadata,
@@ -1492,7 +1939,9 @@ export async function sliceImagesToQuestions(
       contentBottomY: canvas.height,
       gutterX: Math.round(canvas.width / 2),
       isTwoColumn: false,
+      hasSolidDivider: false,
       colBounds: [[0, canvas.width]],
+      zoneBounds: [[0, canvas.height]],
       textItems: [],
       rawText: '',
     });
@@ -1514,6 +1963,7 @@ export async function sliceImagesToQuestions(
     const colInfo = detectPageGutterAndColumns(p.canvas, []);
     p.gutterX = colInfo.gutterX;
     p.isTwoColumn = colInfo.isTwoColumn;
+    p.hasSolidDivider = colInfo.hasSolidDivider;
     p.colBounds = colInfo.colBounds;
   }
 
