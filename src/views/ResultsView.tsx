@@ -12,13 +12,25 @@ import {
   getSolutionPdf,
   getQuestionNotesByPaper,
   saveQuestionNote,
+  getPaper,
+  getSession,
+  getAllSessions,
+  getAnswerKey,
+  saveResult,
 } from '../services/dbService';
+import {
+  evaluateFullTest,
+  formatOptionKeyDisplay,
+} from '../utils/markingEngine';
 import {
   TestResult,
   QuestionResult,
   SubjectResult,
   QuestionNote,
   PaperMetadata,
+  AnswerKeyEntry,
+  QuestionState,
+  QuestionType,
 } from '../types';
 import QuestionReviewDrawer, {
   formatOfficialAnswer,
@@ -30,6 +42,7 @@ import {
   TimeAnalysisView,
   TimePerQuestionCard,
 } from '../components/results/TimeAnalysisPanel';
+import UpdateAnswerKeyModal from '../components/results/UpdateAnswerKeyModal';
 
 type AnalysisTab = 'overview' | 'review' | 'subjects' | 'time' | 'bookmarks';
 type ReviewFilter = 'all' | 'correct' | 'partial' | 'incorrect' | 'unattempted';
@@ -236,8 +249,8 @@ function SubjectRing({ pct, color }: { pct: number; color: string }) {
 }
 
 export default function ResultsView() {
-  const { state, dispatch } = useAppContext();
-  const paper = state.activePaper!;
+  const { state, dispatch, refreshPapers } = useAppContext();
+  const [paper, setPaper] = useState<PaperMetadata>(state.activePaper!);
 
   const [result, setResult] = useState<TestResult | null>(null);
   const [activeTab, setActiveTab] = useState<AnalysisTab>('overview');
@@ -245,26 +258,36 @@ export default function ResultsView() {
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
   const [drawerQNum, setDrawerQNum] = useState<number | null>(null);
   const [showExpandedGraph, setShowExpandedGraph] = useState(false);
+  const [showUpdateKeyModal, setShowUpdateKeyModal] = useState(false);
+  const [recalculating, setRecalculating] = useState(false);
+  const [recalcNotice, setRecalcNotice] = useState<string | null>(null);
   const [hasSolutionPdf, setHasSolutionPdf] = useState(false);
   const [solutionModalQNum, setSolutionModalQNum] = useState<number | null>(null);
   const [notesMap, setNotesMap] = useState<Map<number, QuestionNote>>(new Map());
 
   useEffect(() => {
-    getResultsByPaper(paper.id).then((results) => {
+    const targetPaper = state.activePaper!;
+    setPaper(targetPaper);
+
+    getPaper(targetPaper.id).then((fresh) => {
+      if (fresh) setPaper(fresh);
+    });
+
+    getResultsByPaper(targetPaper.id).then((results) => {
       const latest = results.sort((a, b) => b.submittedAt - a.submittedAt)[0];
       if (latest) setResult(latest);
     });
 
-    getSolutionPdf(paper.id).then((pdfRecord) => {
+    getSolutionPdf(targetPaper.id).then((pdfRecord) => {
       if (pdfRecord) setHasSolutionPdf(true);
     });
 
-    getQuestionNotesByPaper(paper.id).then((notes) => {
+    getQuestionNotesByPaper(targetPaper.id).then((notes) => {
       const map = new Map<number, QuestionNote>();
       for (const n of notes) map.set(n.qNum, n);
       setNotesMap(map);
     });
-  }, [paper.id]);
+  }, [state.activePaper]);
 
   const handleSaveNote = async (note: QuestionNote) => {
     await saveQuestionNote(note);
@@ -275,10 +298,122 @@ export default function ResultsView() {
     });
   };
 
+  const getQuestionTypeOfQ = (qNum: number): QuestionType => {
+    for (const sub of paper.subjects) {
+      for (const sec of sub.sections) {
+        if (qNum >= sec.questionRange.start && qNum <= sec.questionRange.end) {
+          return sec.questionType;
+        }
+      }
+    }
+    return 'SINGLE_CORRECT';
+  };
+
   const getSubjectOfQ = (qNum: number): string =>
     paper.subjects.find(
       (s) => qNum >= s.questionRange.start && qNum <= s.questionRange.end
     )?.name ?? 'GENERAL';
+
+  const handleRecalculateScore = async (overrideEntries?: AnswerKeyEntry[]) => {
+    if (!result) return;
+    setRecalculating(true);
+    setRecalcNotice(null);
+    try {
+      const latestPaper = (await getPaper(paper.id)) ?? paper;
+      setPaper(latestPaper);
+
+      let savedSession = await getSession(result.sessionId);
+      if (!savedSession) {
+        const allSess = await getAllSessions();
+        savedSession = allSess
+          .filter((s) => s.paperId === paper.id && s.submittedAt)
+          .sort((a, b) => (b.submittedAt ?? 0) - (a.submittedAt ?? 0))[0];
+      }
+
+      const qStates: QuestionState[] =
+        savedSession?.questions ??
+        result.questions.map((qr) => ({
+          qNum: qr.qNum,
+          status: qr.userResponse ? 'ANSWERED' : 'NOT_ANSWERED',
+          response: qr.userResponse,
+          timeSpentMs: qr.timeSpentMs,
+        }));
+
+      const savedKey = await getAnswerKey(paper.id);
+      const keyEntries: AnswerKeyEntry[] =
+        overrideEntries ??
+        (savedKey && savedKey.entries.length > 0
+          ? savedKey.entries
+          : result.questions
+              .filter((q) => q.officialAnswer !== '?')
+              .map((q) => ({
+                qNum: q.qNum,
+                answer: q.officialAnswer,
+                isBonus: q.status === 'BONUS',
+              })));
+
+      if (keyEntries.length === 0) {
+        setRecalcNotice('No saved answer key found — use "Update Key" to provide answers first.');
+        return;
+      }
+
+      const freshEval = evaluateFullTest(
+        result.sessionId,
+        paper.id,
+        qStates,
+        keyEntries,
+        latestPaper
+      );
+      const updatedResult: TestResult = {
+        ...freshEval,
+        id: result.id,
+        submittedAt: result.submittedAt,
+      };
+      await saveResult(updatedResult);
+      const oldScore = result.totalScore;
+      setResult(updatedResult);
+      refreshPapers();
+
+      if (updatedResult.totalScore !== oldScore || updatedResult.correct !== result.correct) {
+        setRecalcNotice(
+          `✓ Recalculated cleanly: Score updated from ${oldScore} → ${updatedResult.totalScore} / ${updatedResult.maxScore} (${updatedResult.correct} correct).`
+        );
+      } else {
+        setRecalcNotice(
+          `✓ Score verified up to date (${updatedResult.totalScore} / ${updatedResult.maxScore}).`
+        );
+      }
+    } finally {
+      setRecalculating(false);
+    }
+  };
+
+  // Detect if saved result has MCQ questions evaluated before 1/2/3/4 equivalence fix
+  const hasOutdatedNumericMcqEval = useMemo(() => {
+    if (!result) return false;
+    return result.questions.some((qr) => {
+      const qType = getQuestionTypeOfQ(qr.qNum);
+      if (qType === 'NUMERICAL' || qr.status === 'BONUS') return false;
+      const ans = String(qr.officialAnswer).trim();
+      if (!/[1-4]/.test(ans)) return false;
+      const tempStates: QuestionState[] = [
+        {
+          qNum: qr.qNum,
+          status: qr.userResponse ? 'ANSWERED' : 'NOT_ANSWERED',
+          response: qr.userResponse,
+          timeSpentMs: qr.timeSpentMs,
+        },
+      ];
+      const fresh = evaluateFullTest(
+        result.sessionId,
+        paper.id,
+        tempStates,
+        [{ qNum: qr.qNum, answer: qr.officialAnswer }],
+        paper
+      ).questions.find((q) => q.qNum === qr.qNum);
+      return Boolean(fresh && fresh.marksAwarded !== qr.marksAwarded);
+    });
+  }, [result, paper]);
 
   const filteredQuestions = useMemo(() => {
     if (!result) return [];
@@ -442,7 +577,24 @@ export default function ResultsView() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                disabled={recalculating}
+                onClick={() => handleRecalculateScore()}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 text-xs font-bold transition-colors disabled:opacity-50"
+                title="Re-evaluate your submitted answers against the latest official key & fixed option matcher"
+              >
+                {recalculating ? '⏳ Recalculating…' : '↻ Recalculate Score'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUpdateKeyModal(true)}
+                className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-semibold transition-colors"
+                title="Replace Answer Key PDF or edit individual keys and recalculate"
+              >
+                🔑 Update Key
+              </button>
               {hasSolutionPdf && (
                 <button
                   type="button"
@@ -461,6 +613,39 @@ export default function ResultsView() {
               </button>
             </div>
           </div>
+
+          {/* Recalculation Prompt or Confirmation Banner */}
+          {hasOutdatedNumericMcqEval && (
+            <div className="rounded-2xl bg-amber-500/10 border border-amber-500/35 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-amber-200 leading-relaxed">
+                <strong className="text-amber-300 block sm:inline mr-1">
+                  Updated Score Available:
+                </strong>
+                Your MCQ answer key uses numeric <code className="font-mono">1 / 2 / 3 / 4</code> options which were previously compared literally against <code className="font-mono">A / B / C / D</code>. Click <strong>Recalculate Score</strong> to update your real score cleanly.
+              </div>
+              <button
+                type="button"
+                disabled={recalculating}
+                onClick={() => handleRecalculateScore()}
+                className="flex-shrink-0 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs transition-colors"
+              >
+                {recalculating ? 'Updating…' : '↻ Recalculate Real Score'}
+              </button>
+            </div>
+          )}
+
+          {recalcNotice && (
+            <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-4 py-2.5 text-xs text-emerald-300 font-medium flex items-center justify-between gap-2">
+              <span>{recalcNotice}</span>
+              <button
+                type="button"
+                onClick={() => setRecalcNotice(null)}
+                className="text-emerald-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           {/* ============ TAB 1: OVERVIEW (Matches Images 6 & 7) ============ */}
           {activeTab === 'overview' && (
@@ -848,7 +1033,9 @@ export default function ResultsView() {
                               </span>{' '}
                               / Key:{' '}
                               <span className="font-mono text-emerald-400">
-                                {formatOfficialAnswer(qr.officialAnswer)}
+                                {getQuestionTypeOfQ(qr.qNum) !== 'NUMERICAL' && qr.status !== 'BONUS'
+                                  ? formatOptionKeyDisplay(qr.officialAnswer)
+                                  : formatOfficialAnswer(qr.officialAnswer)}
                               </span>
                             </div>
                             {(note?.mistakeTag || note?.note) && (
@@ -931,6 +1118,17 @@ export default function ResultsView() {
           paperId={paper.id}
           focusQNum={solutionModalQNum}
           onClose={() => setSolutionModalQNum(null)}
+        />
+      )}
+
+      {/* Update Answer Key & Recalculate Modal */}
+      {showUpdateKeyModal && (
+        <UpdateAnswerKeyModal
+          paper={paper}
+          result={result}
+          onApplyAndRecalculate={handleRecalculateScore}
+          onSolutionPdfUpdated={() => setHasSolutionPdf(true)}
+          onClose={() => setShowUpdateKeyModal(false)}
         />
       )}
     </div>

@@ -22,12 +22,12 @@ function startsWithQuestionPrefix(str: string): boolean {
 function isPureAnswerFragment(str: string): boolean {
   const t = str.trim();
   if (!t) return false;
-  return /^(?:[,;/&\s()]*[A-Da-d][,;/&\s()*]*)+$|^[,;/&\s()]+$|^(?:BONUS|OR|-?\d+(?:\.\d+)?(?:\s*(?:to|-)\s*-?\d+(?:\.\d+)?)?)$/i.test(t);
+  return /^(?:[,;/&\s()]*[A-Da-d][,;/&\s()*]*)+$|^[,;/&\s()]*[1-4](?:[,;/&\s()*+]*[1-4])*[,;/&\s()*+]*$|^[,;/&\s()]+$|^(?:BONUS|OR|\(?\s*-?\d+(?:\.\d+)?(?:\s*(?:to|-)\s*-?\d+(?:\.\d+)?)?\s*\)?)$/i.test(t);
 }
 
 /**
  * Normalizes multi-correct / single-correct / numeric / range / BONUS answer strings.
- * Handles: "(B, C, D)", "(B), (C), (D)", "(B)(C)(D)", "B C D", "B; C; D", "1.72-1.75", "BONUS".
+ * Handles: "(B, C, D)", "(B), (C), (D)", "(B)(C)(D)", "B C D", "(1, 3)", "(1)(3)", "3", "1.72-1.75", "BONUS".
  */
 export function normalizeAnswerToken(rawBody: string): string | null {
   let body = rawBody.trim();
@@ -46,6 +46,17 @@ export function normalizeAnswerToken(rawBody: string): string | null {
   if (optionComboRe.test(body)) {
     const letters = body.toUpperCase().match(/[A-D]/g) || [];
     const deduped = Array.from(new Set(letters));
+    if (deduped.length > 0) {
+      return deduped.join(',');
+    }
+  }
+
+  // Case 1b: Numeric-option notation (1/2/3/4) including multi-correct "(1, 3)", "(1)(3)", "1, 3, 4", "1 & 3"
+  // Guard against multi-digit integers ("12"), decimals ("1.5"), negatives ("-3"), or ranges ("1-3").
+  const digitOptionComboRe = /^(?:[,;/&\s()*+]*[1-4][,;/&\s()*+]*)+$/;
+  if (digitOptionComboRe.test(body) && !/\d\d/.test(body) && !/[.-]/.test(body)) {
+    const nums = body.match(/[1-4]/g) || [];
+    const deduped = Array.from(new Set(nums));
     if (deduped.length > 0) {
       return deduped.join(',');
     }

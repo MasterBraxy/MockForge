@@ -3,7 +3,12 @@
 // ============================================================
 
 import { describe, it, expect } from 'vitest';
-import { evaluateQuestion, evaluateFullTest } from '../utils/markingEngine';
+import {
+  evaluateQuestion,
+  evaluateFullTest,
+  formatOptionKeyDisplay,
+  parseOptionKeyTokens,
+} from '../utils/markingEngine';
 import {
   QuestionState,
   AnswerKeyEntry,
@@ -451,5 +456,79 @@ describe('evaluateFullTest — aggregation', () => {
     expect(result.correct).toBe(1);
     expect(result.incorrect).toBe(1);
     expect(result.unattempted).toBe(1);
+  });
+});
+
+// ================================================================
+// NUMERIC OPTION NOTATION (1/2/3/4 <-> A/B/C/D EQUIVALENCE)
+// ================================================================
+describe('Numeric 1/2/3/4 answer key equivalence', () => {
+  const singleMeta = makeSingleMeta(1);
+  const multiMeta = makeAdvancedMultiMeta({ start: 1, end: 10 });
+  const numMeta = makeNumericalMeta('EXACT');
+
+  it('normalizes single & multi numeric tokens cleanly', () => {
+    expect(parseOptionKeyTokens('3')).toEqual(['C']);
+    expect(parseOptionKeyTokens('(1)')).toEqual(['A']);
+    expect(parseOptionKeyTokens('1, 3')).toEqual(['A', 'C']);
+    expect(parseOptionKeyTokens('(2)(4)')).toEqual(['B', 'D']);
+    expect(formatOptionKeyDisplay('3')).toBe('3 (C)');
+    expect(formatOptionKeyDisplay('C')).toBe('C');
+  });
+
+  it('evaluates SINGLE_CORRECT user "C" against official key "3" → +4 CORRECT', () => {
+    const r = evaluateQuestion(
+      makeState(1, 'ANSWERED', { type: 'single', value: 'C' }),
+      key(1, '3'),
+      singleMeta
+    );
+    expect(r.status).toBe('CORRECT');
+    expect(r.marksAwarded).toBe(4);
+  });
+
+  it('evaluates SINGLE_CORRECT wrong pick "B" against official key "(3)" → -1 INCORRECT', () => {
+    const r = evaluateQuestion(
+      makeState(1, 'ANSWERED', { type: 'single', value: 'B' }),
+      key(1, '(3)'),
+      singleMeta
+    );
+    expect(r.status).toBe('INCORRECT');
+    expect(r.marksAwarded).toBe(-1);
+  });
+
+  it('evaluates MULTI_CORRECT partial and full marks with 1/2/3/4 keys', () => {
+    const full = evaluateQuestion(
+      makeState(1, 'ANSWERED', { type: 'multi', values: ['A', 'C'] }),
+      key(1, '1, 3'),
+      multiMeta
+    );
+    expect(full.status).toBe('CORRECT');
+    expect(full.marksAwarded).toBe(4);
+
+    const partial = evaluateQuestion(
+      makeState(1, 'ANSWERED', { type: 'multi', values: ['B'] }),
+      key(1, '(2)(4)'),
+      multiMeta
+    );
+    expect(partial.status).toBe('PARTIAL');
+    expect(partial.marksAwarded).toBe(1);
+
+    const wrong = evaluateQuestion(
+      makeState(1, 'ANSWERED', { type: 'multi', values: ['A', 'D'] }),
+      key(1, '1,3'),
+      multiMeta
+    );
+    expect(wrong.status).toBe('INCORRECT');
+    expect(wrong.marksAwarded).toBe(-2);
+  });
+
+  it('does NOT map digits 1-4 inside NUMERICAL sections', () => {
+    const match = evaluateQuestion(
+      makeState(1, 'ANSWERED', { type: 'numerical', value: '3' }),
+      key(1, '3'),
+      numMeta
+    );
+    expect(match.status).toBe('CORRECT');
+    expect(match.marksAwarded).toBe(4);
   });
 });

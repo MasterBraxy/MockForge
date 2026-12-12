@@ -18,6 +18,56 @@ import {
   PartialMarkingMode,
 } from '../types';
 
+// ---- Option Token Helpers (A/B/C/D <-> 1/2/3/4 equivalence) ----
+const DIGIT_TO_OPTION_LETTER: Record<string, string> = {
+  '1': 'A',
+  '2': 'B',
+  '3': 'C',
+  '4': 'D',
+};
+
+/** Normalizes a single option token (`"3"`, `"(3)"`, `"c"`, `"(C)"`) to `"A".."D"`. */
+export function normalizeOptionToken(raw: string): string {
+  const cleaned = raw.trim().replace(/^[(\s]+|[)\s]+$/g, '').toUpperCase();
+  return DIGIT_TO_OPTION_LETTER[cleaned] ?? cleaned;
+}
+
+/**
+ * Parses single- or multi-correct option keys in either A–D or 1–4 notation:
+ * e.g. "C", "3", "(3)", "1,3", "(1)(3)", "1 OR 3", "B, C, D", "1 & 4".
+ */
+export function parseOptionKeyTokens(keyAnswer: AnswerKeyValue): string[] {
+  const raw = String(keyAnswer).trim().toUpperCase();
+  if (!raw || raw === 'BONUS') return [];
+
+  const parts = raw
+    .replace(/\bOR\b/g, ',')
+    .replace(/\)\s*\(/g, ',')
+    .replace(/[()]/g, '')
+    .split(/[\s,/;&+]+/)
+    .map((t) => normalizeOptionToken(t))
+    .filter(Boolean);
+
+  if (parts.length === 1 && /^[A-D1-4]{2,4}$/.test(parts[0])) {
+    return Array.from(new Set(parts[0].split('').map((c) => normalizeOptionToken(c))));
+  }
+
+  return Array.from(new Set(parts));
+}
+
+/** Formats an option key for UI display, showing both `"3"` and `"C"` when numeric notation is used. */
+export function formatOptionKeyDisplay(keyAnswer: AnswerKeyValue): string {
+  const raw = String(keyAnswer).trim();
+  const normalized = parseOptionKeyTokens(keyAnswer);
+  if (normalized.length === 0) return raw;
+  const rawUpper = raw.replace(/[()\s]+/g, '').toUpperCase();
+  const normJoined = normalized.join(',');
+  if (rawUpper === normJoined || rawUpper.replace(/,/g, '') === normalized.join('')) {
+    return normJoined;
+  }
+  return `${raw} (${normalized.join(', ')})`;
+}
+
 // ---- Numeric Helpers ----
 const EPS = 1e-9;
 
@@ -141,7 +191,7 @@ export function evaluateQuestion(
   };
 
   // Bonus questions
-  if (keyEntry.isBonus) {
+  if (keyEntry.isBonus || String(keyEntry.answer).trim().toUpperCase() === 'BONUS') {
     const award = section?.fullMarks ?? 4;
     return {
       ...base,
@@ -215,22 +265,26 @@ function evalSingleCorrect(
     return { ...base, marksAwarded: 0, status: 'UNATTEMPTED', reason: 'No answer given.' };
   }
 
-  const userAns = response.value.trim().toUpperCase();
-  const correctAns = String(keyAnswer).trim().toUpperCase();
+  const userAns = normalizeOptionToken(response.value);
+  const validOptions = parseOptionKeyTokens(keyAnswer);
+  const displayKey = formatOptionKeyDisplay(keyAnswer);
 
-  if (userAns === correctAns) {
+  if (validOptions.includes(userAns)) {
     return {
       ...base,
       marksAwarded: fullMarks,
       status: 'CORRECT',
-      reason: `Correct (+${fullMarks}): Selected ${userAns}.`,
+      reason:
+        displayKey !== userAns
+          ? `Correct (+${fullMarks}): Selected ${userAns} (matches ${displayKey}).`
+          : `Correct (+${fullMarks}): Selected ${userAns}.`,
     };
   }
   return {
     ...base,
     marksAwarded: negativeMarks,
     status: 'INCORRECT',
-    reason: `Incorrect (${negativeMarks}): Selected ${userAns}, correct is ${correctAns}.`,
+    reason: `Incorrect (${negativeMarks}): Selected ${userAns}, correct is ${displayKey}.`,
   };
 }
 
@@ -242,22 +296,17 @@ function evalMultiCorrect(
   negativeMarks: number,
   partialMarkingMode: PartialMarkingMode
 ): QuestionResult {
-  const correctSet = new Set(
-    String(keyAnswer)
-      .toUpperCase()
-      .split(/,\s*/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-  );
+  const correctTokens = parseOptionKeyTokens(keyAnswer);
+  const correctSet = new Set(correctTokens);
 
   if (!response || response.type !== 'multi' || response.values.length === 0) {
     return { ...base, marksAwarded: 0, status: 'UNATTEMPTED', reason: 'No options selected.' };
   }
 
-  const userSet = new Set(response.values.map((v) => v.trim().toUpperCase()));
+  const userSet = new Set(response.values.map((v) => normalizeOptionToken(v)));
 
   // Check for any wrong option
-  const hasWrong = [...userSet].some((v) => !correctSet.has(v));
+  const hasWrong = correctSet.size === 0 || [...userSet].some((v) => !correctSet.has(v));
 
   if (partialMarkingMode === 'NONE') {
     if (hasWrong || userSet.size !== correctSet.size) {

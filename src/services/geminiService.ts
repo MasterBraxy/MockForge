@@ -5,6 +5,7 @@
 
 import { GoogleGenAI, Part } from '@google/genai';
 import { PaperMetadata, AnswerKey, AnswerKeyEntry, SubjectInfo, SectionRule } from '../types';
+import { normalizeAnswerToken } from './localAnswerKeyParser';
 
 export const DEFAULT_MODEL = 'gemini-3.8-flash';
 
@@ -510,23 +511,14 @@ export async function parseAnswerKeyImage(
 export function parseAnswerKeyText(raw: string, paperId: string): AnswerKey {
   const entries: AnswerKeyEntry[] = [];
   const lineRe =
-    /(?:Q\.?\s*)?(\d+)[.):\s]+((?:\(?[A-Da-d]\)?(?:\s*[,;/&\s]\s*|\s*\)\s*\(\s*|\s+)*)+|BONUS|-?[\d.]+(?:\s*(?:OR|to|-)\s*-?[\d.]+)*)/gi;
+    /(?:Q\.?\s*)?(\d+)[.):\s]+((?:\(?[A-Da-d]\)?(?:\s*[,;/&\s]\s*|\s*\)\s*\(\s*|\s+)*)+|\(?BONUS\)?|\(\s*-?[\d.]+(?:\s*(?:,|;|&|\/|OR|to|-)\s*\(?\s*-?[\d.]+)*\s*\)|(?:\([1-4]\)(?:\s*[,;/&\s]*\([1-4]\))+)|-?[\d.]+(?:\s*(?:,|;|&|OR|to|-)\s*-?[\d.]+)*)/gi;
   let m: RegExpExecArray | null;
   while ((m = lineRe.exec(raw)) !== null) {
     const qNum = parseInt(m[1], 10);
-    let body = m[2].trim();
+    const body = m[2].trim();
     if (isNaN(qNum) || qNum < 1) continue;
 
-    let ans: string;
-    if (/^\(?\s*BONUS\s*\)?$/i.test(body)) {
-      ans = 'BONUS';
-    } else if (/^(?:[,;/&\s()*+]*[A-Da-d][,;/&\s()*+]*)+$/i.test(body)) {
-      const letters = Array.from(new Set(body.toUpperCase().match(/[A-D]/g) || []));
-      ans = letters.join(',');
-    } else {
-      ans = body.toUpperCase().replace(/\s+/g, '');
-    }
-
+    const ans = normalizeAnswerToken(body);
     if (!ans) continue;
     entries.push({
       qNum,

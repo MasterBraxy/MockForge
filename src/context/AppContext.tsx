@@ -26,6 +26,12 @@ import {
   saveSettings,
 } from '../services/dbService';
 import { seedStarterPapersIfNeeded } from '../services/starterPapers';
+import {
+  beginExamSession,
+  pauseExamSession,
+  resumeExamSession,
+  switchActiveQuestion,
+} from '../utils/examTimer';
 
 // ---- State Shape ----
 interface AppState {
@@ -115,34 +121,33 @@ function reducer(state: AppState, action: Action): AppState {
       if (!state.activeSession) return state;
       return {
         ...state,
-        activeSession: {
-          ...state.activeSession,
-          activeQNum: action.qNum,
-          activeSubjectName: action.subjectName,
-        },
+        activeSession: switchActiveQuestion(
+          state.activeSession,
+          action.qNum,
+          action.subjectName,
+          Date.now()
+        ),
       };
 
     case 'SET_PROGRESS':
       return { ...state, processingProgress: { pct: action.pct, msg: action.msg } };
 
-    case 'PAUSE_RESUME':
+    case 'PAUSE_RESUME': {
       if (!state.activeSession) return state;
+      const now = Date.now();
+      const toggled = state.activeSession.isPaused
+        ? resumeExamSession(state.activeSession, now)
+        : pauseExamSession(state.activeSession, now);
+      saveSession(toggled).catch(console.error);
       return {
         ...state,
-        activeSession: {
-          ...state.activeSession,
-          isPaused: !state.activeSession.isPaused,
-        },
+        activeSession: toggled,
       };
+    }
 
     case 'BEGIN_EXAM': {
       if (!state.activeSession) return state;
-      const started = {
-        ...state.activeSession,
-        hasAcceptedInstructions: true,
-        startedAt: Date.now(),
-        pausedMs: 0,
-      };
+      const started = beginExamSession(state.activeSession, Date.now());
       saveSession(started).catch(console.error);
       return {
         ...state,

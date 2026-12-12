@@ -20,6 +20,7 @@ import {
 } from '../services/dbService';
 import { exportPaperPack, seedStarterPapersIfNeeded } from '../services/starterPapers';
 import { processUploadedFiles } from '../services/paperWorkflow';
+import { resumeExamSession } from '../utils/examTimer';
 import { ExamSession, ExamType, PaperMetadata, TestResult } from '../types';
 
 type StatusFilter = 'ALL' | 'NOT_ATTEMPTED' | 'IN_PROGRESS' | 'ATTEMPTED' | 'UPCOMING';
@@ -136,9 +137,14 @@ export default function TestsView() {
     dispatch({ type: 'SET_VIEW', view: 'EXAM' });
   };
 
-  const handleResumeTest = (paper: PaperMetadata, session: ExamSession) => {
+  const handleResumeTest = async (paper: PaperMetadata, session: ExamSession) => {
+    let sessionToLaunch = session;
+    if (session.isPaused && session.hasAcceptedInstructions !== false) {
+      sessionToLaunch = resumeExamSession(session, Date.now());
+      await saveSession(sessionToLaunch);
+    }
     dispatch({ type: 'SET_PAPER', paper });
-    dispatch({ type: 'SET_SESSION', session });
+    dispatch({ type: 'SET_SESSION', session: sessionToLaunch });
     dispatch({ type: 'SET_VIEW', view: 'EXAM' });
   };
 

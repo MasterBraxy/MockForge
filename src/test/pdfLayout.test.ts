@@ -20,6 +20,7 @@ import {
   RawAnswerPdfItem,
 } from '../services/localAnswerKeyParser';
 import { parseLocalPaperInstructions } from '../services/localPaperParser';
+import { parseAnswerKeyText } from '../services/geminiService';
 
 function makeCandidate(
   localQ: number,
@@ -352,6 +353,26 @@ describe('localAnswerKeyParser', () => {
       { qNum: 22, answer: 'B,C,D', isBonus: false },
       { qNum: 23, answer: 'B,C,D', isBonus: false },
       { qNum: 35, answer: '1.72-1.75', isBonus: false },
+    ]);
+  });
+
+  it('handles 1/2/3/4 option keys and multi-digit numericals without ambiguity', () => {
+    expect(normalizeAnswerToken('(3)')).toBe('3');
+    expect(normalizeAnswerToken('(1, 3)')).toBe('1,3');
+    expect(normalizeAnswerToken('(1)(4)')).toBe('1,4');
+    expect(normalizeAnswerToken('1; 2; 4')).toBe('1,2,4');
+    // Must keep multi-digit integers, decimals, negatives, and ranges numeric
+    expect(normalizeAnswerToken('12')).toBe('12');
+    expect(normalizeAnswerToken('1.5')).toBe('1.5');
+    expect(normalizeAnswerToken('-3')).toBe('-3');
+    expect(normalizeAnswerToken('1-3')).toBe('1-3');
+
+    const textParsed = parseAnswerKeyText('1.(3) 2.(1,3) 3. 12 4. 1.72-1.75', 'p-num');
+    expect(textParsed.entries).toEqual([
+      { qNum: 1, answer: '3', isBonus: false },
+      { qNum: 2, answer: '1,3', isBonus: false },
+      { qNum: 3, answer: '12', isBonus: false },
+      { qNum: 4, answer: '1.72-1.75', isBonus: false },
     ]);
   });
 });

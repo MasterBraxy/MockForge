@@ -15,6 +15,7 @@ import {
 } from '../../types';
 import { getQuestionImage } from '../../services/dbService';
 import { formatGeminiError, generateConceptualHint } from '../../services/geminiService';
+import { formatOptionKeyDisplay, parseOptionKeyTokens } from '../../utils/markingEngine';
 
 const MISTAKE_TAGS: Array<{ id: MistakeTag; label: string }> = [
   { id: 'CONCEPT_GAP', label: 'Concept Gap' },
@@ -48,15 +49,6 @@ export function formatUserResponse(resp?: UserResponse): string {
   if (!resp) return '—';
   if (resp.type === 'multi') return resp.values.length > 0 ? resp.values.join(', ') : '—';
   return resp.value.trim() ? resp.value : '—';
-}
-
-function parseLetters(val: AnswerKeyValue): string[] {
-  if (typeof val !== 'string') return [];
-  const clean = val.trim().toUpperCase();
-  if (/^[A-D](\s*[,/&]\s*[A-D])*$/.test(clean)) {
-    return clean.split(/[\s,/&]+/).filter(Boolean);
-  }
-  return [];
 }
 
 function getQuestionSectionMeta(qNum: number, paper: PaperMetadata) {
@@ -164,7 +156,12 @@ export default function QuestionReviewDrawer({
   }, [onClose, onPrev, onNext, canPrev, canNext]);
 
   const meta = getQuestionSectionMeta(qResult.qNum, paper);
-  const officialLetters = parseLetters(qResult.officialAnswer);
+  const officialLetters =
+    meta.type !== 'NUMERICAL' ? parseOptionKeyTokens(qResult.officialAnswer) : [];
+  const officialKeyLabel =
+    meta.type !== 'NUMERICAL' && qResult.status !== 'BONUS'
+      ? formatOptionKeyDisplay(qResult.officialAnswer)
+      : formatOfficialAnswer(qResult.officialAnswer);
   const userLetters =
     qResult.userResponse?.type === 'single'
       ? qResult.userResponse.value
@@ -352,7 +349,7 @@ export default function QuestionReviewDrawer({
               <span className="text-zinc-600">→</span>
               <span className="text-zinc-500">Official Answer:</span>
               <span className="px-2 py-0.5 rounded font-mono font-bold bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
-                {formatOfficialAnswer(qResult.officialAnswer)}
+                {officialKeyLabel}
               </span>
             </div>
           </div>
@@ -403,28 +400,31 @@ export default function QuestionReviewDrawer({
                         : 'bg-[#12151E] border-zinc-800 text-zinc-400'
                     }`}
                   >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-6 h-6 rounded-md flex items-center justify-center font-mono ${
-                          isOfficial
-                            ? 'bg-emerald-500 text-slate-950'
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-1.5 min-w-[26px] h-6 rounded-md flex items-center justify-center font-mono text-[11px] ${
+                            isOfficial
+                              ? 'bg-emerald-500 text-slate-950'
+                              : isWrongPick
+                              ? 'bg-rose-500 text-white'
+                              : 'bg-zinc-800 text-zinc-300'
+                          }`}
+                        >
+                          {letter}
+                          <span className="opacity-65 ml-0.5 text-[9px]">
+                            /{letter.charCodeAt(0) - 64}
+                          </span>
+                        </span>
+                        <span>
+                          {isOfficial && isPicked
+                            ? 'Your Pick ✓'
+                            : isOfficial
+                            ? 'Correct'
                             : isWrongPick
-                            ? 'bg-rose-500 text-white'
-                            : 'bg-zinc-800 text-zinc-300'
-                        }`}
-                      >
-                        {letter}
-                      </span>
-                      <span>
-                        {isOfficial && isPicked
-                          ? 'Your Pick ✓'
-                          : isOfficial
-                          ? 'Correct'
-                          : isWrongPick
-                          ? 'Your Pick ✕'
-                          : 'Option'}
-                      </span>
-                    </div>
+                            ? 'Your Pick ✕'
+                            : 'Option'}
+                        </span>
+                      </div>
                   </div>
                 );
               })}

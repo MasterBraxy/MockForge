@@ -24,6 +24,12 @@ import {
 } from '../services/dbService';
 import { evaluateFullTest } from '../utils/markingEngine';
 import {
+  finalizeSessionForSubmit,
+  getRemainingExamMs,
+  pauseExamSession,
+} from '../utils/examTimer';
+import {
+  ExamSession,
   QuestionStatus,
   UserResponse,
   PaperMetadata,
@@ -77,25 +83,34 @@ function getFlatSections(paper: PaperMetadata): FlatSection[] {
 
 // ---- Countdown Timer ----
 function CountdownTimer({
-  endMs,
-  isPaused,
+  session,
+  durationMinutes,
   onExpire,
 }: {
-  endMs: number;
-  isPaused: boolean;
+  session: ExamSession;
+  durationMinutes: number;
   onExpire: () => void;
 }) {
-  const [remaining, setRemaining] = useState(Math.max(0, endMs - Date.now()));
+  const [remaining, setRemaining] = useState(() =>
+    getRemainingExamMs(session, durationMinutes, Date.now())
+  );
   const expired = useRef(false);
 
   useEffect(() => {
-    setRemaining(Math.max(0, endMs - Date.now()));
-  }, [endMs]);
+    setRemaining(getRemainingExamMs(session, durationMinutes, Date.now()));
+  }, [
+    session,
+    session.startedAt,
+    session.pausedMs,
+    session.isPaused,
+    session.pauseStartedAt,
+    durationMinutes,
+  ]);
 
   useEffect(() => {
-    if (isPaused) return;
+    if (session.isPaused) return;
     const id = setInterval(() => {
-      const r = Math.max(0, endMs - Date.now());
+      const r = getRemainingExamMs(session, durationMinutes, Date.now());
       setRemaining(r);
       if (r <= 0 && !expired.current) {
         expired.current = true;
@@ -103,7 +118,7 @@ function CountdownTimer({
       }
     }, 500);
     return () => clearInterval(id);
-  }, [endMs, isPaused, onExpire]);
+  }, [session, durationMinutes, onExpire]);
 
   const h = Math.floor(remaining / 3600000);
   const m = Math.floor((remaining % 3600000) / 60000);
@@ -125,6 +140,13 @@ function CountdownTimer({
 }
 
 // ---- Option Row ----
+const OPTION_NUMBER_ALIAS: Record<string, string> = {
+  A: '1',
+  B: '2',
+  C: '3',
+  D: '4',
+};
+
 function OptionRow({
   letter,
   selected,
@@ -165,7 +187,12 @@ function OptionRow({
       >
         {selected ? (multi ? '✓' : '●') : ''}
       </span>
-      <span className="font-semibold text-sm">({letter}) Option {letter}</span>
+      <span className="font-semibold text-sm">
+        ({letter}) Option {letter}
+        <span className="ml-1.5 text-xs font-normal opacity-60">
+          / ({OPTION_NUMBER_ALIAS[letter]})
+        </span>
+      </span>
     </button>
   );
 }
@@ -386,31 +413,14 @@ export default function ExamView() {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const optionsAnchorRef = useRef<HTMLDivElement | null>(null);
   const sectionTabsRef = useRef<HTMLDivElement | null>(null);
-  const pauseStartedAtRef = useRef<number | null>(null);
 
   const activeQ =
     session.questions.find((q) => q.qNum === session.activeQNum) ??
     session.questions[0];
 
-  // Track paused elapsed duration accurately
+  // Toggle Pause/Resume atomically via AppContext reducer (persists pauseStartedAt & flushes question timing)
   const handleTogglePause = () => {
-    if (!session.isPaused) {
-      pauseStartedAtRef.current = Date.now();
-      dispatch({ type: 'PAUSE_RESUME' });
-    } else {
-      const pausedDelta = pauseStartedAtRef.current
-        ? Date.now() - pauseStartedAtRef.current
-        : 0;
-      pauseStartedAtRef.current = null;
-      dispatch({
-        type: 'SET_SESSION',
-        session: {
-          ...session,
-          pausedMs: session.pausedMs + pausedDelta,
-          isPaused: false,
-        },
-      });
-    }
+    dispatch({ type: 'PAUSE_RESUME' });
   };
 
   // Reset scroll when switching questions
@@ -459,37 +469,18 @@ export default function ExamView() {
     }
   }, [paper.id, paper.constantsPageIndex]);
 
-  // Mark as NOT_ANSWERED on first visit once instructions are accepted
+  // Ensure active question has a start timestamp once exam is active & unpaused (handles resumed/legacy sessions)
   useEffect(() => {
-    if (!instructionsAccepted) return;
-    if (activeQ.status === 'NOT_VISITED') {
+    if (!instructionsAccepted || session.isPaused) return;
+    if (activeQ.status === 'NOT_VISITED' || activeQ.lastViewedAt === undefined) {
       updateQuestion({
         ...activeQ,
-        status: 'NOT_ANSWERED',
+        status: activeQ.status === 'NOT_VISITED' ? 'NOT_ANSWERED' : activeQ.status,
         lastViewedAt: Date.now(),
       });
-    } else {
-      updateQuestion({ ...activeQ, lastViewedAt: Date.now() });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.activeQNum, instructionsAccepted]);
-
-  // Track time spent when switching questions
-  const prevQNum = useRef(session.activeQNum);
-  useEffect(() => {
-    if (!instructionsAccepted) return;
-    if (prevQNum.current !== session.activeQNum) {
-      const prev = session.questions.find((q) => q.qNum === prevQNum.current);
-      if (prev?.lastViewedAt) {
-        updateQuestion({
-          ...prev,
-          timeSpentMs: prev.timeSpentMs + (Date.now() - prev.lastViewedAt),
-          lastViewedAt: undefined,
-        });
-      }
-      prevQNum.current = session.activeQNum;
-    }
-  }, [session.activeQNum, session.questions, updateQuestion, instructionsAccepted]);
+  }, [session.activeQNum, instructionsAccepted, session.isPaused]);
 
   const setResponse = useCallback(
     (resp: UserResponse) => {
@@ -587,30 +578,16 @@ export default function ExamView() {
   };
 
   const handleConfirmExit = async () => {
-    await saveSession(session);
+    const paused = pauseExamSession(session, Date.now());
+    await saveSession(paused);
+    dispatch({ type: 'SET_SESSION', session: paused });
     setShowExitConfirm(false);
     dispatch({ type: 'SET_VIEW', view: 'TESTS' });
   };
 
   const finalizeSubmitExam = useCallback(async () => {
     setSubmitStep('NONE');
-    const now = Date.now();
-    const finalQuestions = session.questions.map((q) => {
-      if (q.qNum === activeQ.qNum && q.lastViewedAt) {
-        return {
-          ...q,
-          timeSpentMs: q.timeSpentMs + (now - q.lastViewedAt),
-          lastViewedAt: undefined,
-        };
-      }
-      return q;
-    });
-
-    const submittedSession = {
-      ...session,
-      questions: finalQuestions,
-      submittedAt: now,
-    };
+    const submittedSession = finalizeSessionForSubmit(session, Date.now());
     await saveSession(submittedSession);
 
     const savedKey = await getAnswerKey(paper.id);
@@ -629,7 +606,7 @@ export default function ExamView() {
     }
 
     dispatch({ type: 'SUBMIT_EXAM' });
-  }, [activeQ.qNum, dispatch, paper, session]);
+  }, [dispatch, paper, session]);
 
   // Step 0: Show Instructions screen before timer begins
   if (!instructionsAccepted) {
@@ -671,9 +648,6 @@ export default function ExamView() {
       (q) => q.status === 'ANSWERED_AND_MARKED_FOR_REVIEW'
     ).length,
   };
-
-  const endMs =
-    session.startedAt + session.pausedMs + paper.durationMinutes * 60 * 1000;
 
   const qTypeLabel =
     activeSectionEntry?.section.questionType === 'SINGLE_CORRECT'
@@ -898,8 +872,8 @@ export default function ExamView() {
             <div className="flex items-center gap-1.5 font-semibold">
               <span className="opacity-80">Time Left :</span>
               <CountdownTimer
-                endMs={endMs}
-                isPaused={session.isPaused}
+                session={session}
+                durationMinutes={paper.durationMinutes}
                 onExpire={finalizeSubmitExam}
               />
             </div>

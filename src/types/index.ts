@@ -94,6 +94,7 @@ export interface ExamSession {
   startedAt: number; // Date.now()
   pausedMs: number; // cumulative paused milliseconds
   isPaused: boolean;
+  pauseStartedAt?: number; // Date.now() when paused (persisted in IndexedDB across reloads/exits)
   hasAcceptedInstructions?: boolean;
   submittedAt?: number;
   questions: QuestionState[]; // indexed by qNum-1
