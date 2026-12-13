@@ -36,7 +36,7 @@ export async function createLabelWorker(
   const worker = await createWorker('eng', 1, options);
   await worker.setParameters({
     tessedit_pageseg_mode: PSM.SINGLE_WORD,
-    tessedit_char_whitelist: 'Q0123456789',
+    tessedit_char_whitelist: 'Q0123456789.',
   });
   return worker;
 }

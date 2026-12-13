@@ -22,7 +22,8 @@ import {
   RawAnswerPdfItem,
 } from '../services/localAnswerKeyParser';
 import { findRepairTargetQNums, parseLocalPaperInstructions } from '../services/localPaperParser';
-import { parseAnswerKeyText } from '../services/geminiService';
+import { normalizeModel, parseAnswerKeyText } from '../services/geminiService';
+import { parseLabel } from '../services/labelRecovery';
 
 function makeCandidate(
   localQ: number,
@@ -544,5 +545,33 @@ describe('preferredGutterX locking, mid-page Subject zone breaks, preset overrid
     ]);
     // Missing Q25, Q74, Q75 PLUS flagged Q3 & Q28 must all be queued for targeted AI self-heal
     expect(targets).toEqual([3, 25, 28, 74, 75]);
+  });
+
+  it('does NOT split a whole 2-col page on a Col-1-only SECTION-2 banner (protects Q20 and Q45)', () => {
+    const pageW = 1480;
+    const pageH = 2100;
+    const gutterX = 740;
+    // Left Col: Q18 at top, Q19 below y=520; Right Col: Q20 above SECTION-2 at y=520, Q21 below
+    const items: TextItemBox[] = [
+      { x: 120, baselineY: 200, width: 450, height: 18, str: '18. First physics question.' },
+      { x: 765, baselineY: 200, width: 460, height: 18, str: '20. Last single correct physics.' },
+      { x: 785, baselineY: 520, width: 220, height: 22, str: 'SECTION-2' },
+      { x: 120, baselineY: 620, width: 450, height: 18, str: '19. Second left question.' },
+      { x: 765, baselineY: 640, width: 460, height: 18, str: '21. First numerical question.' },
+    ];
+    expect(detectPageSectionSplitYs(items, pageW, pageH, gutterX)).toEqual([]);
+  });
+
+  it('supports DOT & EXPLICIT_Q labels in pixel labelRecovery and preserves Gemini 2.5 fallback models', () => {
+    expect(parseLabel('36.', 'DOT')).toBe(36);
+    expect(parseLabel('70.', 'DOT')).toBe(70);
+    expect(parseLabel('(36)', 'DOT')).toBeNull();
+    expect(parseLabel('Q31', 'EXPLICIT_Q')).toBe(31);
+    expect(parseLabel('O31', 'EXPLICIT_Q')).toBe(31);
+    expect(parseLabel('36.', 'BOTH')).toBe(36);
+
+    expect(normalizeModel('gemini-2.5-flash')).toBe('gemini-2.5-flash');
+    expect(normalizeModel('gemini-2.5-flash-lite')).toBe('gemini-2.5-flash-lite');
+    expect(normalizeModel('models/gemini-3.8-flash')).toBe('gemini-3.8-flash');
   });
 });

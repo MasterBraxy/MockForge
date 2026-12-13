@@ -442,8 +442,10 @@ export function detectPageSectionSplitYs(
     }
 
     let matchedHeader = false;
+    let matchedSubjectBanner = false;
     let bannerFontH = 18;
     let crossesGutter = false;
+    let bannerCentered = false;
 
     for (const c of clusters) {
       const cJoined = joinLine(c);
@@ -452,16 +454,31 @@ export function detectPageSectionSplitYs(
       if (isSectionOrSubjectHeaderLine(cJoined.text)) {
         matchedHeader = true;
         bannerFontH = Math.max(bannerFontH, cJoined.fontHeight);
+        if (/^(?:PHYSICS|CHEMISTRY|MATHEMATICS|MATHS)\b/i.test(cJoined.text.trim())) {
+          matchedSubjectBanner = true;
+        }
         if (cMinX < gutterX - 8 && cMaxX > gutterX + 8) {
           crossesGutter = true;
+        }
+        if (cMinX >= pageWidth * 0.22 && cMaxX <= pageWidth * 0.78) {
+          bannerCentered = true;
         }
       }
     }
 
     if (!matchedHeader) continue;
 
-    // If banner didn't cross gutter itself, verify the opposite side isn't mid-question across y
+    // Never split the whole 2-col page on a column-local header (e.g. SECTION-2 inside Col 1 while Col 0 has Q19 below):
+    // only split on a true page-wide/center-crossing banner OR a centered Subject transition with both columns free of mid-question prose.
     if (!crossesGutter) {
+      if (!matchedSubjectBanner || !bannerCentered) continue;
+      const leftMidQuestion = sorted.some(
+        (it) =>
+          it.x < gutterX - 4 &&
+          Math.abs(it.baselineY - y) <= 16 &&
+          !isSectionOrSubjectHeaderLine(it.str) &&
+          !isSectionInstructionProseLine(it.str)
+      );
       const rightMidQuestion = sorted.some(
         (it) =>
           it.x >= gutterX - 2 &&
@@ -469,7 +486,7 @@ export function detectPageSectionSplitYs(
           !isSectionOrSubjectHeaderLine(it.str) &&
           !isSectionInstructionProseLine(it.str)
       );
-      if (rightMidQuestion) continue;
+      if (leftMidQuestion || rightMidQuestion) continue;
     }
 
     // Require genuine anchors above and below so top/bottom page titles don't trigger empty zones

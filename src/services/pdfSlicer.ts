@@ -7,16 +7,18 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import { QuestionSlice, PaperMetadata } from '../types';
-import { parseLocalPaperInstructions } from './localPaperParser';
+import { MARKING_PRESETS, parseLocalPaperInstructions } from './localPaperParser';
 import { getPaperPdf, saveQuestionImage } from './dbService';
 import {
   analyzeFrontMatterAndScheme,
+  detectBatchPageQuestionBoxes,
   detectPageQuestionBoxes,
   DEFAULT_MODEL,
   QuestionFragment,
 } from './geminiService';
 import {
   detectScannedAnchorsOffline,
+  recoverGapAnchorsOffline,
   regionHasInk,
   snapToNearestWhiteGap,
 } from './offlineOcrSlicer';
@@ -289,6 +291,50 @@ export async function slicePDFWithGeminiVision(
         anchors.push({ ...rec, pageIndex: realPageIdx, zoneIdx: zInfo.zoneIdx, yRange: zInfo.yRange });
       }
       anchors.sort((a, b) => a.qNum - b.qNum);
+    }
+
+    // 100% Offline Gap Visual/OCR Recovery (zero API calls):
+    // For any remaining missing intervals (e.g. mixed image-pasted questions or diagram tables like Q36..40, Q67..70)
+    // run targeted strip OCR + pixel-blob labelRecovery ONLY across those specific gap windows.
+    const forcedPreset =
+      options.preferredPresetId && options.preferredPresetId !== 'auto'
+        ? MARKING_PRESETS.find((p) => p.id === options.preferredPresetId)
+        : undefined;
+    const expectedMaxQ = forcedPreset?.totalQuestions;
+    const hasMissingGaps =
+      anchors.length >= 2 &&
+      (anchors.some((a, idx) => idx > 0 && a.qNum - anchors[idx - 1].qNum > 1) ||
+        Boolean(expectedMaxQ && anchors[anchors.length - 1].qNum < expectedMaxQ));
+
+    if (hasMissingGaps) {
+      try {
+        const gapRecovered = await recoverGapAnchorsOffline({
+          pages,
+          existingAnchors: anchors.map((a) => ({
+            qNum: a.qNum,
+            pageIndex: a.pageIndex,
+            colIdx: a.colIdx,
+            topY: a.topY,
+            colBounds: a.colBounds,
+          })),
+          labelStyle: chosen === pass1 && pass1.anchors.length >= 3 ? 'EXPLICIT_Q' : 'DOT',
+          expectedMaxQ,
+          renderScale: RENDER_SCALE,
+          onProgress,
+        });
+        if (gapRecovered.length > 0) {
+          const seenQ = new Set(anchors.map((a) => a.qNum));
+          for (const rec of gapRecovered) {
+            if (seenQ.has(rec.qNum)) continue;
+            seenQ.add(rec.qNum);
+            const zInfo = resolveAnchorZone(pages[rec.pageIndex], rec.topY);
+            anchors.push({ ...rec, zoneIdx: zInfo.zoneIdx, yRange: zInfo.yRange });
+          }
+          anchors.sort((a, b) => a.qNum - b.qNum);
+        }
+      } catch (gapOcrErr) {
+        console.warn('[pdfSlicer] Non-fatal offline gap OCR error:', gapOcrErr);
+      }
     }
   } else {
     // Scanned PDF (no readable text layer): treat first 2 pages as potential front-matter
@@ -1505,7 +1551,8 @@ function recoverDigitalGapAnchors(
     fromSlot: number,
     toSlot: number,
     firstMinY: number,
-    lastMaxY: number | null
+    lastMaxY: number | null,
+    relaxedX = false
   ): WindowItem[] => {
     const items: WindowItem[] = [];
     for (let sIdx = fromSlot; sIdx <= toSlot; sIdx++) {
@@ -1523,33 +1570,50 @@ function recoverDigitalGapAnchors(
         sIdx === toSlot && lastMaxY !== null ? lastMaxY : page.contentBottomY
       );
 
-      const itemsInCol = page.textItems
-        .filter(
-          (it) =>
-            it.x >= colMinX - 4 &&
-            it.x < colMaxX + 4 &&
-            it.x <= colMargin + Math.max(100, Math.round(page.width * 0.11)) &&
-            it.baselineY >= yMin &&
-            it.baselineY <= yMax
-        )
-        .sort((a, b) => a.baselineY - b.baselineY || a.x - b.x);
+      // In relaxed mode on a 1-column page (e.g. collapsed List-I/List-II table page), search left half then right half virtually
+      const subRanges: Array<{ minX: number; maxX: number; bounds: [number, number] }> =
+        relaxedX && page.colBounds.length === 1
+          ? [
+              { minX: 0, maxX: Math.round(page.width * 0.5) - 4, bounds: [0, Math.round(page.width * 0.5) - 4] },
+              { minX: Math.round(page.width * 0.5) + 4, maxX: page.width, bounds: [Math.round(page.width * 0.5) + 4, page.width] },
+            ]
+          : [{ minX: colMinX, maxX: colMaxX, bounds: slot.colBounds }];
 
-      for (const item of itemsInCol) {
-        items.push({
-          item,
-          pageIndex: slot.pageIndex,
-          zoneIdx: slot.zoneIdx,
-          colIdx: slot.colIdx,
-          colBounds: slot.colBounds,
-          yRange: slot.yRange,
-          colMargin,
-        });
+      for (const sub of subRanges) {
+        const subW = sub.maxX - sub.minX;
+        const maxXFilter = relaxedX
+          ? sub.minX + Math.round(subW * 0.42)
+          : colMargin + Math.max(100, Math.round(page.width * 0.11));
+
+        const itemsInCol = page.textItems
+          .filter(
+            (it) =>
+              it.x >= sub.minX - 4 &&
+              it.x < sub.maxX + 4 &&
+              it.x <= maxXFilter &&
+              it.baselineY >= yMin &&
+              it.baselineY <= yMax
+          )
+          .sort((a, b) => a.baselineY - b.baselineY || a.x - b.x);
+
+        for (const item of itemsInCol) {
+          items.push({
+            item,
+            pageIndex: slot.pageIndex,
+            zoneIdx: slot.zoneIdx,
+            colIdx: slot.colIdx,
+            colBounds: sub.bounds,
+            yRange: slot.yRange,
+            colMargin: relaxedX ? sub.minX + Math.round(subW * 0.08) : colMargin,
+          });
+        }
       }
     }
     return items;
   };
 
   const recovered: QuestionAnchor[] = [];
+  const recoveredQSet = new Set<number>(anchors.map((a) => a.qNum));
   const sorted = [...anchors].sort((a, b) => a.qNum - b.qNum);
 
   for (let i = 0; i + 1 < sorted.length; i++) {
@@ -1586,8 +1650,61 @@ function recoverDigitalGapAnchors(
           colBounds: entry.colBounds,
           yRange: entry.yRange,
         });
+        recoveredQSet.add(q);
         searchIdx = k + 1;
         break;
+      }
+    }
+
+    // Second-chance relaxed-X scan for any gap Q missed by narrow colMargin (e.g. shifted margins or 1-col table collapse)
+    const stillMissingInGap: number[] = [];
+    for (let q = prev.qNum + 1; q < next.qNum; q++) {
+      if (!recoveredQSet.has(q)) stillMissingInGap.push(q);
+    }
+    if (stillMissingInGap.length > 0) {
+      const relaxedItems = gatherWindowItems(fromSlot, toSlot, prev.topY + 18, next.topY - 6, true);
+      let rIdx = 0;
+      for (const q of stillMissingInGap) {
+        for (let k = rIdx; k < relaxedItems.length; k++) {
+          const entry = relaxedItems[k];
+          const cleaned = stripLeadingBoxChars(entry.item.str);
+          const parsed =
+            matchQuestionAnchorText(cleaned, mode) ??
+            matchQuestionAnchorText(cleaned, mode === 'NUMBERED' ? 'EXPLICIT_Q' : 'NUMBERED');
+          if (!parsed || parsed.localQ !== q) continue;
+          if (parsed.style !== 'DOT' && parsed.style !== 'EXPLICIT_Q') continue;
+
+          const page = pages[entry.pageIndex];
+          const hasLeftWord = page.textItems.some(
+            (other) =>
+              other !== entry.item &&
+              other.x >= entry.colBounds[0] - 4 &&
+              other.x + other.width <= entry.item.x + 2 &&
+              Math.abs(other.baselineY - entry.item.baselineY) <= 5 &&
+              !/^[|│┃¦]+$/.test(other.str.trim()) &&
+              other.str.trim().length > 0
+          );
+          if (hasLeftWord) continue;
+
+          const rawTopY = Math.max(
+            entry.yRange[0],
+            Math.round(page.height * 0.04),
+            Math.round(entry.item.baselineY - entry.item.height - 3)
+          );
+          const topY = snapToNearestWhiteGap(page.canvas, entry.colBounds, rawTopY, 10, 4);
+          recovered.push({
+            qNum: q,
+            pageIndex: entry.pageIndex,
+            zoneIdx: entry.zoneIdx,
+            colIdx: entry.colIdx,
+            topY,
+            colBounds: entry.colBounds,
+            yRange: entry.yRange,
+          });
+          recoveredQSet.add(q);
+          rIdx = k + 1;
+          break;
+        }
       }
     }
   }
@@ -2083,23 +2200,34 @@ export async function recoverMissingQuestionsWithAi(
   const scanKeys = Array.from(renderedPages.keys()).sort((a, b) => a - b);
   const allFragments: Array<QuestionFragment & { pageIndex: number }> = [];
 
-  for (let i = 0; i < scanKeys.length; i++) {
-    const pIdx = scanKeys[i];
-    const canvas = renderedPages.get(pIdx)!;
-    onStatus(`AI Vision scanning page ${pIdx + 1} (${i + 1}/${scanKeys.length})…`);
-    const jpeg = await canvasToJpegBase64(canvas, 0.82);
-    const frags = await detectPageQuestionBoxes(
+  // Batch up to 4 missing pages per Gemini Vision call (~4x API quota savings)
+  const BATCH_SIZE = 4;
+  for (let i = 0; i < scanKeys.length; i += BATCH_SIZE) {
+    const batchIdxs = scanKeys.slice(i, i + BATCH_SIZE);
+    const batchLabel = batchIdxs.map((idx) => idx + 1).join(', ');
+    onStatus(
+      `AI Vision scanning page(s) ${batchLabel} (batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(scanKeys.length / BATCH_SIZE)})…`
+    );
+
+    const batchPayload = await Promise.all(
+      batchIdxs.map(async (pIdx) => ({
+        pageNumber: pIdx + 1,
+        jpegBase64: await canvasToJpegBase64(renderedPages.get(pIdx)!, 0.80),
+      }))
+    );
+
+    const frags = await detectBatchPageQuestionBoxes(
       apiKey,
-      jpeg,
-      pIdx + 1,
+      batchPayload,
       model,
       fallbackModel,
-      onStatus
+      onStatus,
+      targetQNums
     );
     for (const f of frags) {
-      allFragments.push({ ...f, pageIndex: pIdx });
+      allFragments.push({ ...f, pageIndex: Math.max(0, f.pageNumber - 1) });
     }
-    if (i < scanKeys.length - 1) {
+    if (i + BATCH_SIZE < scanKeys.length) {
       await new Promise((res) => setTimeout(res, 350));
     }
   }

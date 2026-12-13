@@ -4,6 +4,8 @@
  * then OCRs only that small box.
  */
 
+export type LabelStyleMode = 'EXPLICIT_Q' | 'DOT' | 'BOTH';
+
 export interface Anchor { qNum: number; pageIndex: number; colIndex: number; topY: number; }
 export interface ColumnRef { pageIndex: number; colIndex: number; x0: number; x1: number; }
 export interface Raster { data: Uint8ClampedArray; width: number; height: number; }
@@ -122,8 +124,8 @@ export function measureLabels(
     const mask = inkMask(deps.getRaster(col), region, 24 * scale);    for (const [top, bottom] of rowBands(mask)) {
       if (bottom - top < 5 * scale) continue;
       const word = firstWord(mask, top, bottom, Math.ceil((bottom - top) * 0.4));
-      // A "Qn" label is wider than it is tall, but not a whole phrase.
-      if (!word || word.w < word.h * 0.9 || word.w > word.h * 4.5) continue;
+      // A "Qn" or "n." label is compact, neither a thin vertical border nor a full phrase.
+      if (!word || word.w < word.h * 0.45 || word.w > word.h * 4.5) continue;
       const list = samples.get(a.colIndex) ?? [];
       list.push({ dx: Math.floor(region.x) + word.x - col.x0, w: word.w, h: word.h });
       samples.set(a.colIndex, list);
@@ -175,18 +177,40 @@ export function findCandidates(
   return out;
 }
 
-/** "Q31" -> 31. A Q misread as 0/O is tolerated. Bare numbers are rejected. */
-export function parseLabel(raw: string): number | null {
-  const m = /^[Q0O](\d{1,3})\D?$/.exec(raw.replace(/\s+/g, '').toUpperCase());
-  return m ? Number(m[1]) : null;
+/** Parses a question label in EXPLICIT_Q ("Q31"), DOT ("36."), or BOTH mode. Parenthesized option tokens "(3)" are rejected. */
+export function parseLabel(raw: string, style: LabelStyleMode = 'EXPLICIT_Q'): number | null {
+  const clean = raw.replace(/\s+/g, '').toUpperCase();
+  if (!clean || /[()]/.test(clean)) return null;
+
+  if (style === 'EXPLICIT_Q' || style === 'BOTH') {
+    const m = (style === 'BOTH' ? /^Q(\d{1,3})\D?$/ : /^[Q0O](\d{1,3})\D?$/).exec(clean);
+    if (m) {
+      const n = Number(m[1]);
+      return n >= 1 && n <= 200 ? n : null;
+    }
+  }
+
+  if (style === 'DOT' || style === 'BOTH') {
+    const dm = /^(\d{1,3})\.$/.exec(clean);
+    if (dm) {
+      const n = Number(dm[1]);
+      return n >= 1 && n <= 200 ? n : null;
+    }
+  }
+
+  return null;
 }
 
 /**
  * Returns ONLY the newly recovered anchors.
- * Handles gaps that cross columns or pages, and has no limit on gap size.
+ * Handles gaps that cross columns or pages, and optional trailing questions up to `expectedMaxQ`.
  */
 export async function recoverMissingAnchors(
-  anchors: Anchor[], deps: RecoveryDeps, scale: number,
+  anchors: Anchor[],
+  deps: RecoveryDeps,
+  scale: number,
+  labelStyle: LabelStyleMode = 'EXPLICIT_Q',
+  expectedMaxQ?: number,
 ): Promise<RecoveredAnchor[]> {
   const log = deps.log ?? (() => {});
   const cols = deps.columns;
@@ -195,15 +219,13 @@ export async function recoverMissingAnchors(
   const geometry = measureLabels(sorted, deps, scale);
   const recovered: RecoveredAnchor[] = [];
 
-  for (let i = 0; i + 1 < sorted.length; i++) {
-    const prev = sorted[i], next = sorted[i + 1];
-    const missing: number[] = [];
-    for (let q = prev.qNum + 1; q < next.qNum; q++) missing.push(q);
-    if (missing.length === 0) continue;
-
-    const from = colPos(prev), to = colPos(next);
-    if (from < 0 || to < 0 || to < from) { log(`gap ${prev.qNum}-${next.qNum}: anchors not in reading order`); continue; }
-
+  const scanGap = async (
+    prev: Anchor,
+    next: Anchor | null,
+    missing: number[],
+    from: number,
+    to: number
+  ) => {
     const candidates: Candidate[] = [];
     for (let c = from; c <= to; c++) {
       const col = cols[c];
@@ -211,15 +233,15 @@ export async function recoverMissingAnchors(
       if (!g) { log(`no label geometry for column ${col.colIndex}`); continue; }
       const raster = deps.getRaster(col);
       const yFrom = c === from ? prev.topY + Math.round(g.h * 0.5) : raster.height * TOP_FRAC;
-      const yTo = c === to ? next.topY - 2 : raster.height * BOTTOM_FRAC;
+      const yTo = next && c === to ? next.topY - 2 : raster.height * BOTTOM_FRAC;
       candidates.push(...findCandidates(col, raster, g, yFrom, yTo));
     }
 
     const reads: Array<{ c: Candidate; raw: string; n: number | null }> = [];
     for (const c of candidates) {
       const raw = (await deps.readLabel(c.mask)).trim();
-      reads.push({ c, raw, n: parseLabel(raw) });
-      log(`gap ${prev.qNum}-${next.qNum} page ${c.column.pageIndex} col ${c.column.colIndex} ` +
+      reads.push({ c, raw, n: parseLabel(raw, labelStyle) });
+      log(`gap ${prev.qNum}-${next?.qNum ?? expectedMaxQ} page ${c.column.pageIndex} col ${c.column.colIndex} ` +
           `y ${c.box.y} ${c.box.w}x${c.box.h} read ${JSON.stringify(raw)}`);
     }
 
@@ -237,12 +259,11 @@ export async function recoverMissingAnchors(
     }
     for (const [q, idx] of found) recovered.push(toAnchor(reads[idx].c, q, false));
 
-    // OCR sometimes drops the "Q". Accept a bare number only if it is the expected one
-    // and sits in the right reading order; always flag it.
+    // Accept a bare number (e.g. if OCR dropped Q or trailing dot) only when exact expected integer sits in reading order.
     for (const q of missing) {
       if (found.has(q)) continue;
       const idx = reads.findIndex((r, k) =>
-        r.raw === String(q) &&
+        r.raw.replace(/\.$/, '') === String(q) &&
         [...found].every(([other, at]) => (other < q ? at < k : at > k)));
       if (idx >= 0) {
         found.set(q, idx);
@@ -250,8 +271,10 @@ export async function recoverMissingAnchors(
       }
     }
 
-    // Sequence fallback: only if Q-like candidates match the missing count exactly.
-    const qLike = reads.map((r, k) => ({ r, k })).filter(({ r }) => /^[Q0O]/i.test(r.raw));
+    // Sequence fallback: only if label-like candidates match the missing count exactly.
+    const qLike = reads.map((r, k) => ({ r, k })).filter(({ r }) =>
+      labelStyle === 'DOT' ? /^\d{1,3}\.?$/.test(r.raw) : /^[Q0O]/i.test(r.raw)
+    );
     if (found.size < missing.length && qLike.length === missing.length) {
       const consistent = missing.every((q, j) => {
         const at = found.get(q);
@@ -259,6 +282,29 @@ export async function recoverMissingAnchors(
       });
       if (consistent) {
         missing.forEach((q, j) => { if (!found.has(q)) recovered.push(toAnchor(qLike[j].r.c, q, true)); });
+      }
+    }
+  };
+
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    const prev = sorted[i], next = sorted[i + 1];
+    const missing: number[] = [];
+    for (let q = prev.qNum + 1; q < next.qNum; q++) missing.push(q);
+    if (missing.length === 0) continue;
+
+    const from = colPos(prev), to = colPos(next);
+    if (from < 0 || to < 0 || to < from) { log(`gap ${prev.qNum}-${next.qNum}: anchors not in reading order`); continue; }
+    await scanGap(prev, next, missing, from, to);
+  }
+
+  if (expectedMaxQ && sorted.length > 0) {
+    const last = sorted[sorted.length - 1];
+    if (last.qNum < expectedMaxQ) {
+      const missing: number[] = [];
+      for (let q = last.qNum + 1; q <= Math.min(expectedMaxQ, last.qNum + 10); q++) missing.push(q);
+      const from = colPos(last);
+      if (from >= 0 && missing.length > 0) {
+        await scanGap(last, null, missing, from, cols.length - 1);
       }
     }
   }

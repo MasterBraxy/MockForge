@@ -8,15 +8,11 @@ import { PaperMetadata, AnswerKey, AnswerKeyEntry, SubjectInfo, SectionRule } fr
 import { normalizeAnswerToken } from './localAnswerKeyParser';
 
 export const DEFAULT_MODEL = 'gemini-3.8-flash';
+const AUTO_FALLBACK_CHAIN = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.8-flash'];
 
 export function normalizeModel(model?: string): string {
   const m = (model ?? '').trim().replace(/^models\//, '');
-  if (
-    !m ||
-    m.includes('gemini-1.5') ||
-    m.includes('gemini-2.0') ||
-    m.includes('gemini-2.5')
-  ) {
+  if (!m || m.includes('gemini-1.5') || m.includes('gemini-2.0')) {
     return DEFAULT_MODEL;
   }
   return m;
@@ -58,10 +54,14 @@ export async function executeGeminiWithRetry<T>(
   options: GeminiCallExecutionOptions
 ): Promise<T> {
   const primary = normalizeModel(options.primaryModel);
-  const fallback = options.fallbackModel ? normalizeModel(options.fallbackModel) : undefined;
+  const explicitFallback = options.fallbackModel ? normalizeModel(options.fallbackModel) : undefined;
+  const candidateModels = Array.from(
+    new Set([primary, ...(explicitFallback ? [explicitFallback] : []), ...AUTO_FALLBACK_CHAIN])
+  );
   const delays = [2000, 4000, 8000, 16000];
 
-  const tryWithModel = async (targetModel: string, isFallback: boolean): Promise<T> => {
+  const tryWithModel = async (modelIdx: number): Promise<T> => {
+    const targetModel = candidateModels[modelIdx];
     let lastError: unknown;
     for (let attempt = 0; attempt <= delays.length; attempt++) {
       try {
@@ -76,11 +76,11 @@ export async function executeGeminiWithRetry<T>(
           options.onStatusUpdate?.(statusMsg);
           await new Promise((res) => setTimeout(res, waitMs));
         } else {
-          // If not retryable or retries exhausted for this model
-          if (!isFallback && fallback && fallback !== targetModel) {
-            console.warn(`[Gemini Fallback] Model ${targetModel} failed after retries. Switching to fallback ${fallback}. Error:`, err);
-            options.onStatusUpdate?.(`Primary model (${targetModel}) unavailable. Switching to fallback (${fallback})…`);
-            return await tryWithModel(fallback, true);
+          if (modelIdx + 1 < candidateModels.length) {
+            const nextModel = candidateModels[modelIdx + 1];
+            console.warn(`[Gemini Fallback] Switching from ${targetModel} to ${nextModel}.`, err);
+            options.onStatusUpdate?.(`Model ${targetModel} unavailable — trying ${nextModel}…`);
+            return await tryWithModel(modelIdx + 1);
           }
           throw err;
         }
@@ -89,7 +89,7 @@ export async function executeGeminiWithRetry<T>(
     throw lastError;
   };
 
-  return await tryWithModel(primary, false);
+  return await tryWithModel(0);
 }
 
 // ---- Step A: Front-Matter & Marking Scheme Analysis ----
@@ -288,25 +288,38 @@ export interface QuestionFragment {
   pageNumber: number; // 1-based page
 }
 
-export async function detectPageQuestionBoxes(
+export async function detectBatchPageQuestionBoxes(
   apiKey: string,
-  pageJpegBase64: string,
-  pageNumber: number,
+  batchPages: Array<{ pageNumber: number; jpegBase64: string }>,
   model = DEFAULT_MODEL,
   fallbackModel?: string,
-  onStatusUpdate?: (msg: string) => void
+  onStatusUpdate?: (msg: string) => void,
+  targetQNumsHint?: number[]
 ): Promise<QuestionFragment[]> {
+  if (batchPages.length === 0) return [];
   const ai = getClient(apiKey);
+  const pageListStr = batchPages.map((p) => p.pageNumber).join(', ');
+  const targetNote =
+    targetQNumsHint && targetQNumsHint.length > 0
+      ? `\nPRIORITY TARGETS TO LOCATE CAREFULLY: Q${targetQNumsHint.join(', Q')}.`
+      : '';
+
+  const parts: Part[] = [];
+  for (const p of batchPages) {
+    parts.push({ text: `--- PAGE ${p.pageNumber} ---` });
+    parts.push({ inlineData: { mimeType: 'image/jpeg', data: p.jpegBase64 } });
+  }
 
   const prompt = `You are a precision layout extractor for Indian competitive exam question papers (JEE Main & JEE Advanced, e.g. PW, Allen, Resonance, FIITJEE, NTA).
 
-This is Page ${pageNumber} of the question paper. It may be a 2-column or single-column layout.
+Attached are ${batchPages.length} page(s) labeled in order: PAGE ${pageListStr}. Each page may be a 2-column or single-column layout.${targetNote}
 
-Detect every single question or question fragment visible on this page.
+Detect EVERY question or question fragment visible on each attached page.
 Return strict JSON:
 {
   "fragments": [
     {
+      "pageNumber": ${batchPages[0].pageNumber},
       "qNum": 1,
       "subject": "PHYSICS",
       "isContinuation": false,
@@ -316,36 +329,30 @@ Return strict JSON:
 }
 
 BOUNDING BOX RULES:
-1. Coordinates MUST be integers from 0 to 1000 in [ymin, xmin, ymax, xmax] order.
-2. Detect EVERY question in both the left column and right column, in normal reading order (left column top-to-bottom, then right column top-to-bottom).
-3. For each question, the bounding box MUST encompass:
+1. "pageNumber" MUST match the integer page number printed above the image (${pageListStr}).
+2. Coordinates MUST be integers from 0 to 1000 in [ymin, xmin, ymax, xmax] order relative to that specific page image.
+3. Detect EVERY question in both the left column and right column, in normal reading order (left column top-to-bottom, then right column top-to-bottom).
+4. For each question, the bounding box MUST encompass:
    - The question number and stem text
    - All formulas, Greek letters, math symbols, circuit diagrams, pulley diagrams, graphs
    - All options: (A), (B), (C), (D) or (1), (2), (3), (4)
    - Any List-I / List-II matching tables belonging to that question
-4. EXCLUDE:
+5. EXCLUDE:
    - Top headers, coaching institute logos/watermarks/mascots
-   - Bottom promo footers (e.g. 'Master NCERT with PW...', 'PW Web/App...', page numbers)
-5. SPLIT QUESTIONS (across columns or pages):
+   - Bottom promo footers (e.g. 'Master NCERT with PW...', 'PW Web/App...', page numbers, QR boxes)
+6. SPLIT QUESTIONS (across columns or pages):
    - If a question starts near the bottom of column 1 and continues in column 2, output TWO fragments with the SAME qNum:
      - Fragment 1: box of first part, isContinuation: false
      - Fragment 2: box of continued part, isContinuation: true
-   - If a question continues from the previous page, set isContinuation: true.
-6. Return ONLY valid JSON. If no questions are on this page (e.g. instructions or blank), return {"fragments": []}.`;
+7. Return ONLY valid JSON. If no questions are on a page (e.g. instructions or blank), omit fragments for that page.`;
+
+  parts.push({ text: prompt });
 
   const response = await executeGeminiWithRetry(
     async (activeModel) => {
       return await ai.models.generateContent({
         model: activeModel,
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { inlineData: { mimeType: 'image/jpeg', data: pageJpegBase64 } },
-              { text: prompt },
-            ],
-          },
-        ],
+        contents: [{ role: 'user', parts }],
         config: {
           responseMimeType: 'application/json',
           temperature: 0,
@@ -359,28 +366,50 @@ BOUNDING BOX RULES:
     }
   );
 
+  const validPageSet = new Set(batchPages.map((p) => p.pageNumber));
   const rawText = response.text?.trim() ?? '{"fragments":[]}';
   try {
     const parsed = JSON.parse(rawText);
     const frags: any[] = Array.isArray(parsed.fragments) ? parsed.fragments : [];
     return frags
       .filter((f) => f && typeof f.qNum === 'number' && Array.isArray(f.box) && f.box.length === 4)
-      .map((f) => ({
-        qNum: Math.round(f.qNum),
-        subject: f.subject ? String(f.subject).toUpperCase() : undefined,
-        isContinuation: Boolean(f.isContinuation),
-        box: [
-          Math.max(0, Math.min(1000, Math.round(f.box[0]))),
-          Math.max(0, Math.min(1000, Math.round(f.box[1]))),
-          Math.max(0, Math.min(1000, Math.round(f.box[2]))),
-          Math.max(0, Math.min(1000, Math.round(f.box[3]))),
-        ] as [number, number, number, number],
-        pageNumber,
-      }));
+      .map((f) => {
+        const rawPage = Number(f.pageNumber);
+        const pageNumber = validPageSet.has(rawPage) ? rawPage : batchPages[0].pageNumber;
+        return {
+          qNum: Math.round(f.qNum),
+          subject: f.subject ? String(f.subject).toUpperCase() : undefined,
+          isContinuation: Boolean(f.isContinuation),
+          box: [
+            Math.max(0, Math.min(1000, Math.round(f.box[0]))),
+            Math.max(0, Math.min(1000, Math.round(f.box[1]))),
+            Math.max(0, Math.min(1000, Math.round(f.box[2]))),
+            Math.max(0, Math.min(1000, Math.round(f.box[3]))),
+          ] as [number, number, number, number],
+          pageNumber,
+        };
+      });
   } catch (err) {
-    console.warn(`Failed to parse question boxes for page ${pageNumber}:`, err);
+    console.warn(`Failed to parse question boxes for batch [${pageListStr}]:`, err);
     return [];
   }
+}
+
+export async function detectPageQuestionBoxes(
+  apiKey: string,
+  pageJpegBase64: string,
+  pageNumber: number,
+  model = DEFAULT_MODEL,
+  fallbackModel?: string,
+  onStatusUpdate?: (msg: string) => void
+): Promise<QuestionFragment[]> {
+  return detectBatchPageQuestionBoxes(
+    apiKey,
+    [{ pageNumber, jpegBase64: pageJpegBase64 }],
+    model,
+    fallbackModel,
+    onStatusUpdate
+  );
 }
 
 // ---- Answer Key & Solutions PDF Extraction ----

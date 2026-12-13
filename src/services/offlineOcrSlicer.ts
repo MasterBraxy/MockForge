@@ -425,6 +425,214 @@ export async function detectScannedAnchorsOffline(
   return { anchors, frontMatterTexts };
 }
 
+export interface OfflineGapRecoveryInput {
+  pages: OcrScanPageInput[];
+  existingAnchors: OcrAnchor[];
+  labelStyle: 'EXPLICIT_Q' | 'DOT';
+  expectedMaxQ?: number;
+  renderScale?: number;
+  onProgress?: (pct: number, msg: string) => void;
+}
+
+/**
+ * Targeted 100% offline visual + OCR recovery for any missing question gaps inside digital PDFs
+ * (e.g. rasterized/embedded-image questions Q36..40 or Q67..70 mixed on digital pages).
+ * Scans ONLY the specific page/column intervals spanning missing gaps.
+ */
+export async function recoverGapAnchorsOffline(
+  input: OfflineGapRecoveryInput
+): Promise<OcrAnchor[]> {
+  const { pages, existingAnchors, labelStyle, expectedMaxQ, renderScale = 2.5, onProgress } = input;
+  if (existingAnchors.length < 2 || pages.length === 0) return [];
+
+  const sorted = [...existingAnchors].sort((a, b) => a.qNum - b.qNum);
+  const columns: ColumnRef[] = [];
+  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+    const p = pages[pIdx];
+    const hasExistingOnPage = sorted.some((a) => a.pageIndex === pIdx);
+    const shouldSplitDual =
+      !hasExistingOnPage &&
+      p.colBounds.length === 1 &&
+      regionHasInk(p.canvas, p.width * 0.06, p.height * 0.1, p.width * 0.45, p.height * 0.9, 0.004) &&
+      regionHasInk(p.canvas, p.width * 0.53, p.height * 0.1, p.width * 0.94, p.height * 0.9, 0.004);
+    const effectiveBounds: Array<[number, number]> = shouldSplitDual
+      ? [
+          [0, Math.round(p.width * 0.5) - 4],
+          [Math.round(p.width * 0.5) + 4, p.width],
+        ]
+      : p.colBounds;
+    for (let cIdx = 0; cIdx < effectiveBounds.length; cIdx++) {
+      columns.push({ pageIndex: pIdx, colIndex: cIdx, x0: effectiveBounds[cIdx][0], x1: effectiveBounds[cIdx][1] });
+    }
+  }
+
+  const colPos = (pIdx: number, cIdx: number) =>
+    columns.findIndex((c) => c.pageIndex === pIdx && c.colIndex === cIdx);
+
+  // Build exact missing intervals [fromCol..toCol] + missing question numbers
+  interface GapWindow {
+    prev: OcrAnchor;
+    next: OcrAnchor | null;
+    missing: number[];
+    fromSlot: number;
+    toSlot: number;
+  }
+  const gapWindows: GapWindow[] = [];
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    const prev = sorted[i];
+    const next = sorted[i + 1];
+    if (next.qNum - prev.qNum <= 1) continue;
+    const fromSlot = colPos(prev.pageIndex, prev.colIdx);
+    const toSlot = colPos(next.pageIndex, next.colIdx);
+    if (fromSlot < 0 || toSlot < fromSlot) continue;
+    const missing: number[] = [];
+    for (let q = prev.qNum + 1; q < next.qNum; q++) missing.push(q);
+    gapWindows.push({ prev, next, missing, fromSlot, toSlot });
+  }
+  if (expectedMaxQ) {
+    const last = sorted[sorted.length - 1];
+    if (last.qNum < expectedMaxQ) {
+      const fromSlot = colPos(last.pageIndex, last.colIdx);
+      if (fromSlot >= 0) {
+        const missing: number[] = [];
+        for (let q = last.qNum + 1; q <= Math.min(expectedMaxQ, last.qNum + 10); q++) missing.push(q);
+        gapWindows.push({ prev: last, next: null, missing, fromSlot, toSlot: columns.length - 1 });
+      }
+    }
+  }
+
+  if (gapWindows.length === 0) return [];
+
+  onProgress?.(60, `Recovering ${gapWindows.reduce((a, g) => a + g.missing.length, 0)} missing questions via offline pixel/OCR scan…`);
+
+  const rasterCache = new Map<number, Raster>();
+  const getRaster = (col: ColumnRef): Raster => {
+    let cached = rasterCache.get(col.pageIndex);
+    if (!cached) {
+      const c = pages[col.pageIndex].canvas;
+      const img = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
+      cached = { data: img.data, width: img.width, height: img.height };
+      rasterCache.set(col.pageIndex, cached);
+    }
+    return cached;
+  };
+
+  const newlyRecovered: OcrAnchor[] = [];
+  const seenRecovered = new Set<number>(sorted.map((a) => a.qNum));
+
+  // Pass 1: Stage-1 Tesseract left-margin strip OCR strictly inside gap column windows
+  const worker = await createWorker('eng', 1, undefined);
+  try {
+    for (const gw of gapWindows) {
+      const missingSet = new Set(gw.missing);
+      const isExplicitMode = labelStyle === 'EXPLICIT_Q';
+      let lastMatchedInGap = gw.prev.qNum;
+
+      for (let sIdx = gw.fromSlot; sIdx <= gw.toSlot; sIdx++) {
+        const col = columns[sIdx];
+        const page = pages[col.pageIndex];
+        const colW = col.x1 - col.x0;
+        if (colW < 40) continue;
+
+        const yStart = sIdx === gw.fromSlot
+          ? Math.min(Math.round(page.height * 0.93), gw.prev.topY + 20)
+          : Math.round(page.height * 0.04);
+        const yEnd = gw.next && sIdx === gw.toSlot
+          ? Math.max(yStart, gw.next.topY - 4)
+          : Math.round(page.height * 0.945);
+        const stripH = yEnd - yStart;
+        if (stripH < 24 || !regionHasInk(page.canvas, col.x0 + 6, yStart, col.x1 - 6, yEnd, 0.002)) {
+          continue;
+        }
+
+        const pad = 28;
+        const leftStripW = Math.min(colW, Math.max(200, Math.min(380, Math.round(colW * 0.42))));
+        const lines = await recognizeStripLines(worker, page.canvas, col.x0, yStart, leftStripW, stripH, pad);
+        lines.sort((a, b) => a.bbox.y0 - b.bbox.y0);
+
+        const maxLeftMarginX = Math.round(colW * 0.22);
+        for (const line of lines) {
+          const isNearLeft = line.bbox.x0 - pad <= maxLeftMarginX;
+          let parsed = parseQuestionNumberFromText(line.text, isExplicitMode, lastMatchedInGap + 1, isNearLeft);
+          let matchY = line.bbox.y0;
+
+          if (!parsed && line.words.length > 0) {
+            for (const w of line.words.slice(0, 2)) {
+              if (w.bbox.x0 - pad > maxLeftMarginX) continue;
+              const wp = parseQuestionNumberFromText(w.text, isExplicitMode, lastMatchedInGap + 1, true);
+              if (wp) {
+                parsed = wp;
+                matchY = w.bbox.y0;
+                break;
+              }
+            }
+          }
+
+          if (!parsed || !missingSet.has(parsed.qNum) || seenRecovered.has(parsed.qNum)) continue;
+          if (parsed.qNum <= lastMatchedInGap) continue;
+
+          seenRecovered.add(parsed.qNum);
+          lastMatchedInGap = parsed.qNum;
+          const approxY = yStart + Math.max(0, matchY - pad) - 6;
+          const snappedY = snapToNearestWhiteGap(page.canvas, [col.x0, col.x1], approxY, 20, 8);
+          newlyRecovered.push({
+            qNum: parsed.qNum,
+            pageIndex: col.pageIndex,
+            colIdx: col.colIndex,
+            topY: Math.max(Math.round(page.height * 0.04), snappedY),
+            colBounds: [col.x0, col.x1],
+          });
+        }
+      }
+    }
+  } finally {
+    await worker.terminate();
+  }
+
+  // Pass 2: For any gap question still missing after strip OCR, run geometric pixel-blob labelRecovery
+  const combinedAnchors = [...sorted, ...newlyRecovered].sort((a, b) => a.qNum - b.qNum);
+  const stillMissing = gapWindows.some((gw) => gw.missing.some((q) => !seenRecovered.has(q)));
+  if (stillMissing) {
+    const labelWorker = await createLabelWorker(undefined);
+    try {
+      const recovered = await recoverMissingAnchors(
+        combinedAnchors.map((a) => ({
+          qNum: a.qNum,
+          pageIndex: a.pageIndex,
+          colIndex: a.colIdx,
+          topY: a.topY,
+        })),
+        {
+          columns,
+          getRaster,
+          readLabel: async (mask) => (await labelWorker.recognize(maskToCanvas(mask))).data.text,
+          log: (m) => console.debug('[gapLabelRecovery]', m),
+        },
+        renderScale,
+        labelStyle,
+        expectedMaxQ
+      );
+
+      for (const r of recovered) {
+        if (seenRecovered.has(r.qNum)) continue;
+        seenRecovered.add(r.qNum);
+        const colBounds = pages[r.pageIndex]?.colBounds[r.colIndex] ?? [0, pages[r.pageIndex]?.width ?? 1000];
+        newlyRecovered.push({
+          qNum: r.qNum,
+          pageIndex: r.pageIndex,
+          colIdx: r.colIndex,
+          topY: r.topY,
+          colBounds,
+        });
+      }
+    } finally {
+      await labelWorker.terminate();
+    }
+  }
+
+  return newlyRecovered.sort((a, b) => a.qNum - b.qNum);
+}
+
 function scaleCanvas(src: HTMLCanvasElement, scale: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = Math.max(10, Math.round(src.width * scale));
