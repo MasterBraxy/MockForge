@@ -19,6 +19,7 @@ import { formatGeminiError, generateConceptualHint } from '../../services/gemini
 import { formatOptionKeyDisplay, parseOptionKeyTokens } from '../../utils/markingEngine';
 import { getSpeedAccuracyTag, getTargetTimeMs } from '../../utils/testAnalytics';
 import MathMarkdown from './MathMarkdown';
+import QuestionCardModal from './QuestionCardModal';
 
 const MISTAKE_TAGS: Array<{ id: MistakeTag; label: string }> = [
   { id: 'CONCEPT_GAP', label: 'Concept Gap' },
@@ -107,6 +108,7 @@ export default function QuestionReviewDrawer({
   const [invertImage, setInvertImage] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [hintLoading, setHintLoading] = useState(false);
+  const [showQuestionCard, setShowQuestionCard] = useState(false);
   const [localNote, setLocalNote] = useState(noteRecord?.note ?? '');
   const journeyStripRef = useRef<HTMLDivElement | null>(null);
 
@@ -288,6 +290,21 @@ export default function QuestionReviewDrawer({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowQuestionCard(true)}
+              className="px-3 py-1.5 rounded-lg bg-[#151A26] hover:bg-[#1E2538] border border-zinc-700/80 text-xs font-semibold text-zinc-200 transition-colors flex items-center gap-1.5"
+              title="Open shareable Question Card (supports Ctrl+C image copy)"
+            >
+              <svg className="w-3.5 h-3.5 text-zinc-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
+                <circle cx="18" cy="5" r="3" />
+                <circle cx="6" cy="12" r="3" />
+                <circle cx="18" cy="19" r="3" />
+                <path strokeLinecap="round" d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98" />
+              </svg>
+              <span>Question Card</span>
+            </button>
+
             <button
               type="button"
               onClick={handleToggleBookmark}
@@ -716,6 +733,17 @@ export default function QuestionReviewDrawer({
           </div>
         </div>
       </div>
+
+      {showQuestionCard && (
+        <QuestionCardModal
+          qResult={qResult}
+          paper={paper}
+          imageUrl={imageUrl}
+          solutionText={hint}
+          initialNote={localNote}
+          onClose={() => setShowQuestionCard(false)}
+        />
+      )}
     </div>
   );
 }

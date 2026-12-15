@@ -44,6 +44,7 @@ import {
   TimeAnalysisView,
   TimePerQuestionCard,
 } from '../components/results/TimeAnalysisPanel';
+import ShareResultCardModal from '../components/results/ShareResultCardModal';
 import UpdateAnswerKeyModal from '../components/results/UpdateAnswerKeyModal';
 import ChapterReportsView from '../components/results/ChapterReportsView';
 import ScorePotentialView from '../components/results/ScorePotentialView';
@@ -279,6 +280,7 @@ export default function ResultsView() {
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
   const [drawerQNum, setDrawerQNum] = useState<number | null>(null);
   const [showExpandedGraph, setShowExpandedGraph] = useState(false);
+  const [showShareResultModal, setShowShareResultModal] = useState(false);
   const [showUpdateKeyModal, setShowUpdateKeyModal] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
   const [recalcNotice, setRecalcNotice] = useState<string | null>(null);
@@ -665,6 +667,20 @@ export default function ResultsView() {
                   📖 Official Solutions PDF
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setShowShareResultModal(true)}
+                aria-label="Share Result Card"
+                title="Share Result Card (Ctrl+C inside to copy card)"
+                className="w-9 h-9 rounded-xl bg-[#0F1829] hover:bg-[#16233B] border border-sky-500/35 text-sky-400 hover:text-sky-300 flex items-center justify-center transition-colors shadow-sm"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <circle cx="18" cy="5" r="3" />
+                  <circle cx="6" cy="12" r="3" />
+                  <circle cx="18" cy="19" r="3" />
+                  <path strokeLinecap="round" d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98" />
+                </svg>
+              </button>
               <button
                 type="button"
                 onClick={() => dispatch({ type: 'SET_VIEW', view: 'TESTS' })}
@@ -1239,6 +1255,15 @@ export default function ResultsView() {
           paperId={paper.id}
           focusQNum={solutionModalQNum}
           onClose={() => setSolutionModalQNum(null)}
+        />
+      )}
+
+      {/* Share Result Card Modal */}
+      {showShareResultModal && (
+        <ShareResultCardModal
+          result={result}
+          paper={paper}
+          onClose={() => setShowShareResultModal(false)}
         />
       )}
 
