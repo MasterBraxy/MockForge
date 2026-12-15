@@ -432,7 +432,7 @@ export function ScoreProgressView({
                   <div
                     className={`w-full rounded-lg transition-all ${
                       isCurrent
-                        ? 'bg-gradient-to-t from-brand-purple to-brand-teal'
+                        ? 'bg-gradient-to-t from-[#6C63FF] to-[#2EC4B6]'
                         : 'bg-indigo-500/60'
                     }`}
                     style={{ height: `${Math.max(8, pct)}%` }}
@@ -462,7 +462,7 @@ export function ScoreProgressView({
                   <div className="text-xs font-bold flex items-center gap-2">
                     <span>{title}</span>
                     {isCurrent && (
-                      <span className="px-2 py-0.5 rounded bg-brand-teal/15 text-brand-teal text-[10px]">
+                      <span className="px-2 py-0.5 rounded bg-[#2EC4B6]/15 text-[#2EC4B6] text-[10px]">
                         Current
                       </span>
                     )}

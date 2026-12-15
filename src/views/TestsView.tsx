@@ -37,7 +37,8 @@ interface EnrichedPaper {
 }
 
 export default function TestsView() {
-  const { state, dispatch, refreshPapers } = useAppContext();
+  const { state, dispatch, refreshPapers, updateSettings } = useAppContext();
+  const cbtInterface = state.settings.cbtInterface ?? 'DEFAULT';
   const [items, setItems] = useState<EnrichedPaper[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
@@ -355,7 +356,7 @@ export default function TestsView() {
   };
 
   return (
-    <div className="min-h-screen bg-exam-bg text-exam-text flex flex-col">
+    <div className="min-h-screen bg-app-gradient text-exam-text flex flex-col">
       <Navbar activeNav="TESTS" />
 
       {/* Hidden inputs */}
@@ -418,7 +419,7 @@ export default function TestsView() {
             <button
               type="button"
               onClick={() => dispatch({ type: 'SET_VIEW', view: 'HOME', scrollTarget: 'upload' })}
-              className="px-4 py-2.5 rounded-xl bg-gradient-purple text-white text-xs sm:text-sm font-bold shadow-glow-purple hover:brightness-110 transition-all flex items-center gap-1.5"
+              className="px-4 py-2.5 rounded-xl bg-gradient-purple text-[#161616] text-xs sm:text-sm font-bold shadow-glow-purple hover:brightness-110 transition-all flex items-center gap-1.5"
             >
               <span>+</span> Upload New PDF
             </button>
@@ -438,10 +439,10 @@ export default function TestsView() {
               key={kpi.key}
               type="button"
               onClick={() => setStatusFilter(kpi.key)}
-              className={`text-left rounded-2xl p-4 bg-exam-surface border transition-all ${
+              className={`text-left rounded-3xl p-4 card-elevated-hover ${
                 statusFilter === kpi.key
                   ? 'ring-2 ring-brand-purple border-brand-purple shadow-glow-purple'
-                  : `${kpi.border} hover:border-brand-purple/40`
+                  : ''
               }`}
             >
               <div className={`text-2xl font-black ${kpi.color}`}>{kpi.value}</div>
@@ -451,7 +452,7 @@ export default function TestsView() {
         </div>
 
         {/* Search & Filter Bar */}
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-exam-surface/70 border border-exam-border rounded-2xl p-3">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 card-elevated rounded-2xl p-3">
           <div className="relative flex-1">
             <svg
               className="w-4 h-4 text-exam-muted absolute left-3.5 top-1/2 -translate-y-1/2"
@@ -472,27 +473,61 @@ export default function TestsView() {
             />
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {(
-              [
-                { id: 'ALL', label: 'All Exams' },
-                { id: 'JEE_ADVANCED', label: 'JEE Advanced' },
-                { id: 'JEE_MAIN', label: 'JEE Main' },
-              ] as Array<{ id: ExamFilter; label: string }>
-            ).map((ef) => (
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* CBT Interface Pre-Start Selector */}
+            <div
+              className="inline-flex items-center gap-1 bg-exam-card border border-exam-border rounded-xl p-1"
+              title="Choose which CBT interface opens when you start or resume a test"
+            >
+              <span className="text-[11px] font-semibold text-exam-muted pl-2 pr-1">
+                CBT UI:
+              </span>
               <button
-                key={ef.id}
                 type="button"
-                onClick={() => setExamFilter(ef.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                  examFilter === ef.id
-                    ? 'bg-brand-purple text-white'
-                    : 'bg-exam-card text-exam-muted hover:text-exam-text border border-exam-border'
+                onClick={() => updateSettings({ cbtInterface: 'DEFAULT' })}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                  cbtInterface === 'DEFAULT'
+                    ? 'bg-brand-purple text-[#161616] shadow-sm'
+                    : 'text-exam-muted hover:text-exam-text'
                 }`}
               >
-                {ef.label}
+                Default Dark
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => updateSettings({ cbtInterface: 'NTA' })}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                  cbtInterface === 'NTA'
+                    ? 'bg-[#2D70B6] text-white shadow-sm'
+                    : 'text-exam-muted hover:text-exam-text'
+                }`}
+              >
+                NTA Official
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { id: 'ALL', label: 'All Exams' },
+                  { id: 'JEE_ADVANCED', label: 'JEE Advanced' },
+                  { id: 'JEE_MAIN', label: 'JEE Main' },
+                ] as Array<{ id: ExamFilter; label: string }>
+              ).map((ef) => (
+                <button
+                  key={ef.id}
+                  type="button"
+                  onClick={() => setExamFilter(ef.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    examFilter === ef.id
+                      ? 'bg-brand-purple text-[#161616]'
+                      : 'bg-exam-card text-exam-muted hover:text-exam-text border border-exam-border'
+                  }`}
+                >
+                  {ef.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -523,7 +558,7 @@ export default function TestsView() {
                     setExamFilter('ALL');
                     setSearch('');
                   }}
-                  className="px-5 py-2.5 rounded-xl bg-brand-purple text-white text-sm font-semibold"
+                  className="px-5 py-2.5 rounded-xl bg-gradient-purple text-[#10232A] text-sm font-bold shadow-glow-purple"
                 >
                   Reset Filters
                 </button>
@@ -532,7 +567,7 @@ export default function TestsView() {
                   <button
                     type="button"
                     onClick={() => dispatch({ type: 'SET_VIEW', view: 'HOME', scrollTarget: 'upload' })}
-                    className="px-5 py-2.5 rounded-xl bg-gradient-purple text-white text-sm font-bold shadow-glow-purple"
+                    className="px-5 py-2.5 rounded-xl bg-gradient-purple text-[#10232A] text-sm font-bold shadow-glow-purple"
                   >
                     + Upload First Paper
                   </button>
@@ -556,12 +591,12 @@ export default function TestsView() {
               return (
                 <div
                   key={paper.id}
-                  className={`rounded-2xl bg-exam-surface border p-5 flex flex-col justify-between gap-4 transition-all hover:shadow-card ${
+                  className={`rounded-3xl card-elevated-hover p-5 flex flex-col justify-between gap-4 ${
                     derivedStatus === 'NOT_ATTEMPTED'
-                      ? 'border-brand-teal/35 hover:border-brand-teal/70'
+                      ? '!border-brand-teal/45'
                       : derivedStatus === 'IN_PROGRESS'
-                      ? 'border-brand-purple/45 hover:border-brand-purple'
-                      : 'border-exam-border hover:border-brand-purple/50'
+                      ? '!border-brand-purple/50'
+                      : ''
                   }`}
                 >
                   <div className="space-y-3">
@@ -592,19 +627,19 @@ export default function TestsView() {
 
                     {/* Specs + Subject Badges */}
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="px-2.5 py-1 rounded-lg bg-exam-card text-exam-text font-mono">
+                      <span className="px-2.5 py-1 rounded-lg card-inset text-exam-text font-mono">
                         {isReady ? `${sliceCount}/${paper.totalQuestions} Q` : `${paper.totalQuestions} Q planned`}
                       </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-exam-card text-exam-muted font-mono">
+                      <span className="px-2.5 py-1 rounded-lg card-inset text-exam-muted font-mono">
                         ⏱ {paper.durationMinutes} min
                       </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-exam-card text-exam-muted font-mono">
+                      <span className="px-2.5 py-1 rounded-lg card-inset text-exam-muted font-mono">
                         {paper.totalMarks} marks
                       </span>
                       {paper.subjects.map((sub) => (
                         <span
                           key={sub.name}
-                          className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-exam-bg border border-exam-border text-exam-muted"
+                          className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white/5 border border-white/10 text-exam-muted"
                         >
                           {sub.name.slice(0, 4)}
                         </span>
@@ -613,7 +648,7 @@ export default function TestsView() {
 
                     {/* Score / Progress Callout if attempted */}
                     {bestResult && (
-                      <div className="rounded-xl bg-exam-card/80 border border-exam-border px-3.5 py-2.5 flex items-center justify-between text-xs">
+                      <div className="rounded-2xl card-inset px-3.5 py-2.5 flex items-center justify-between text-xs">
                         <span className="text-exam-muted">
                           Best Score:{' '}
                           <strong className="text-white font-bold">
@@ -621,7 +656,7 @@ export default function TestsView() {
                           </strong>{' '}
                           ({bestResult.percentage.toFixed(1)}%)
                         </span>
-                        <span className="text-brand-teal font-semibold">
+                        <span className="text-[#E8CCB0] font-semibold">
                           Accuracy {(bestResult.accuracy * 100).toFixed(0)}%
                         </span>
                       </div>
@@ -629,14 +664,14 @@ export default function TestsView() {
                   </div>
 
                   {/* Card Footer Buttons */}
-                  <div className="pt-3 border-t border-exam-border/70 flex flex-wrap items-center justify-between gap-2">
+                  <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       {isReady && (
                         <>
                           <button
                             type="button"
                             onClick={() => handleOpenReview(paper)}
-                            className="px-3 py-2 rounded-xl bg-exam-card border border-exam-border text-xs font-semibold text-exam-muted hover:text-exam-text hover:border-brand-purple/50 transition-colors"
+                            className="px-3 py-2 rounded-xl card-inset text-xs font-semibold text-exam-muted hover:text-exam-text hover:border-[#E8CCB0]/40 transition-colors"
                             title="Inspect question crops, marking scheme & answer key"
                           >
                             🔍 Review / Key
@@ -644,7 +679,7 @@ export default function TestsView() {
                           <button
                             type="button"
                             onClick={() => exportPaperPack(paper)}
-                            className="p-2 rounded-xl bg-exam-card border border-exam-border text-xs text-exam-muted hover:text-brand-teal hover:border-brand-teal/40 transition-colors"
+                            className="w-8 h-8 rounded-full card-inset flex items-center justify-center text-xs text-exam-muted hover:text-[#E8CCB0] transition-colors"
                             title="Export shareable .mockforge.json test pack"
                           >
                             📤
@@ -654,7 +689,7 @@ export default function TestsView() {
                       <button
                         type="button"
                         onClick={() => handleDelete(paper)}
-                        className="p-2 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-400 hover:bg-red-500/20 transition-colors"
+                        className="w-8 h-8 rounded-full bg-red-500/15 border border-red-400/25 flex items-center justify-center text-xs text-red-300 hover:bg-red-500/25 transition-colors"
                         title="Delete paper from database"
                       >
                         🗑
@@ -682,7 +717,7 @@ export default function TestsView() {
                           <button
                             type="button"
                             onClick={() => handleResumeTest(paper, activeSession)}
-                            className="px-5 py-2.5 rounded-xl bg-gradient-purple text-white font-bold text-xs sm:text-sm shadow-glow-purple hover:brightness-110 transition-all"
+                            className="px-5 py-2.5 rounded-xl bg-gradient-purple text-[#161616] font-bold text-xs sm:text-sm shadow-glow-purple hover:brightness-110 transition-all"
                           >
                             ▶ Resume Test
                           </button>
@@ -692,14 +727,14 @@ export default function TestsView() {
                           <button
                             type="button"
                             onClick={() => handleViewResults(paper)}
-                            className="px-3.5 py-2.5 rounded-xl bg-exam-card border border-blue-500/40 text-blue-300 hover:bg-blue-500/10 text-xs sm:text-sm font-semibold transition-all"
+                            className="px-3.5 py-2.5 rounded-xl bg-exam-card border border-[#3E4E62] text-[#E8CCB0] hover:bg-[#2E3A4D] text-xs sm:text-sm font-semibold transition-all"
                           >
                             📊 Scorecard
                           </button>
                           <button
                             type="button"
                             onClick={() => handleStartFreshTest(paper)}
-                            className="px-4 py-2.5 rounded-xl bg-brand-purple hover:bg-brand-purple-dark text-white font-bold text-xs sm:text-sm shadow-glow-purple transition-all"
+                            className="px-4 py-2.5 rounded-xl bg-brand-purple hover:bg-brand-purple-dark text-[#161616] font-bold text-xs sm:text-sm shadow-glow-purple transition-all"
                           >
                             ↻ Retake Test
                           </button>
@@ -708,7 +743,7 @@ export default function TestsView() {
                         <button
                           type="button"
                           onClick={() => handleStartFreshTest(paper)}
-                          className="px-6 py-2.5 rounded-xl bg-brand-teal hover:bg-brand-teal-light text-brand-navy font-extrabold text-xs sm:text-sm shadow-glow-teal hover:scale-[1.03] active:scale-[0.98] transition-all flex items-center gap-1.5"
+                          className="px-6 py-2.5 rounded-xl bg-gradient-purple text-[#181E28] font-extrabold text-xs sm:text-sm shadow-glow-purple hover:scale-[1.03] active:scale-[0.98] transition-all flex items-center gap-1.5"
                         >
                           <span>▶</span> Start Test
                         </button>
@@ -833,7 +868,7 @@ export default function TestsView() {
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-brand-purple hover:bg-brand-purple-dark text-white text-sm font-bold shadow-glow-purple"
+                className="px-5 py-2 rounded-xl bg-brand-purple hover:bg-brand-purple-dark text-[#161616] text-sm font-bold shadow-glow-purple"
               >
                 Save Upcoming Paper
               </button>

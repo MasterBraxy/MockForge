@@ -98,9 +98,9 @@ export default function AnswerKeyInputView() {
   };
 
   return (
-    <div className="min-h-screen bg-exam-bg text-exam-text flex flex-col">
+    <div className="min-h-screen bg-app-gradient text-exam-text flex flex-col">
       {/* Top Bar with Direct Back to Home Button */}
-      <header className="bg-exam-surface border-b border-exam-border px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
+      <header className="bg-[#0B1920]/85 backdrop-blur-md border-b border-white/10 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
         <button
           type="button"
           onClick={goHome}

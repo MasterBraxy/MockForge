@@ -152,9 +152,9 @@ export default function PreTestReview() {
   const flaggedCount = questionImages.filter((q) => q.isFlagged).length;
 
   return (
-    <div className="min-h-screen bg-exam-bg text-exam-text flex flex-col">
+    <div className="min-h-screen bg-app-gradient text-exam-text flex flex-col">
       {/* Header */}
-      <div className="bg-exam-surface border-b border-exam-border px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-[#0B1920]/85 backdrop-blur-md border-b border-white/10 px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -171,7 +171,38 @@ export default function PreTestReview() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2.5 flex-shrink-0">
+        <div className="flex items-center gap-2.5 flex-wrap flex-shrink-0">
+          {/* CBT Interface Mode Pill */}
+          <div
+            className="inline-flex items-center gap-1 bg-exam-card border border-exam-border rounded-xl p-1"
+            title="Select exam CBT interface style"
+          >
+            <span className="text-[11px] font-semibold text-exam-muted pl-2 pr-1">
+              CBT UI:
+            </span>
+            <button
+              type="button"
+              onClick={() => updateSettings({ cbtInterface: 'DEFAULT' })}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors ${
+                (state.settings.cbtInterface ?? 'DEFAULT') === 'DEFAULT'
+                  ? 'bg-brand-purple text-[#161616]'
+                  : 'text-exam-muted hover:text-exam-text'
+              }`}
+            >
+              Default Dark
+            </button>
+            <button
+              type="button"
+              onClick={() => updateSettings({ cbtInterface: 'NTA' })}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors ${
+                state.settings.cbtInterface === 'NTA'
+                  ? 'bg-[#2D70B6] text-white'
+                  : 'text-exam-muted hover:text-exam-text'
+              }`}
+            >
+              NTA CBT
+            </button>
+          </div>
           <button
             type="button"
             onClick={saveToTestsLibrary}
@@ -182,7 +213,7 @@ export default function PreTestReview() {
           <button
             type="button"
             onClick={launchExam}
-            className="px-6 py-2.5 bg-gradient-purple hover:brightness-110 text-white font-bold
+            className="px-6 py-2.5 bg-gradient-purple hover:brightness-110 text-[#161616] font-bold
                        rounded-xl transition-all text-sm sm:text-base shadow-glow-purple"
           >
             🚀 Launch Exam
@@ -191,7 +222,7 @@ export default function PreTestReview() {
       </div>
 
       {/* Tabs */}
-      <div className="bg-exam-surface border-b border-exam-border px-4 sm:px-6">
+      <div className="bg-[#15242C]/90 border-b border-[#465667]/60 px-4 sm:px-6">
         <div className="flex gap-1">
           {(['scheme', 'crops', 'answerkey'] as Tab[]).map((t) => (
             <button
@@ -314,7 +345,7 @@ function SchemeEditor({
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       {/* 1-Click Marking Scheme Presets */}
-      <div className="bg-exam-surface rounded-2xl border border-exam-border p-6 space-y-3">
+      <div className="card-elevated rounded-3xl p-6 space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="font-bold text-white text-base flex items-center gap-2">
             <span>⚡ 1-Click Marking Presets</span>
@@ -335,9 +366,9 @@ function SchemeEditor({
                   subjects: preset.subjects,
                 });
               }}
-              className="text-left p-3.5 rounded-xl border border-exam-border bg-exam-card hover:border-indigo-500/70 hover:bg-indigo-950/20 transition-all group"
+              className="text-left p-3.5 rounded-xl border border-exam-border bg-exam-card hover:border-brand-purple/70 hover:bg-brand-navy/50 transition-all group"
             >
-              <div className="font-semibold text-slate-200 group-hover:text-indigo-300 text-sm">
+              <div className="font-semibold text-exam-text group-hover:text-brand-purple-light text-sm">
                 {preset.name}
               </div>
               <div className="text-xs text-slate-400 mt-1 line-clamp-2">
@@ -349,7 +380,7 @@ function SchemeEditor({
       </div>
 
       {/* Basic Info */}
-      <div className="bg-exam-surface rounded-2xl border border-exam-border p-6 grid grid-cols-2 gap-4">
+      <div className="card-elevated rounded-3xl p-6 grid grid-cols-2 gap-4">
         <div>
           <label className="label">Title</label>
           <input
@@ -391,8 +422,8 @@ function SchemeEditor({
 
       {/* Section Rules Table */}
       {paper.subjects.map((sub, si) => (
-        <div key={sub.name} className="bg-exam-surface rounded-2xl border border-exam-border p-6">
-          <h3 className="font-bold text-lg text-indigo-400 mb-4 flex items-center justify-between">
+        <div key={sub.name} className="card-elevated rounded-3xl p-6">
+          <h3 className="font-bold text-lg text-brand-purple mb-4 flex items-center justify-between">
             <span>
               {sub.name} &nbsp;
               <span className="text-slate-400 text-sm font-normal">
@@ -482,7 +513,7 @@ function SchemeEditor({
                           };
                           onChange({ ...paper, subjects });
                         }}
-                        className="w-4 h-4 accent-indigo-500"
+                        className="w-4 h-4 accent-[#B58863]"
                       />
                     </td>
                     <td className="py-2 text-center">
@@ -621,7 +652,7 @@ function CropInspector({
             return (
               <div
                 key={qNum}
-                className="bg-exam-surface rounded-xl border border-red-500/60 p-4 flex flex-col justify-between"
+                className="card-elevated rounded-2xl !border-red-500/60 p-4 flex flex-col justify-between"
               >
                 <div>
                   <div className="flex items-center justify-between mb-2">
@@ -651,8 +682,8 @@ function CropInspector({
           return (
             <div
               key={img.qNum}
-              className={`bg-exam-surface rounded-xl border p-4 flex flex-col justify-between ${
-                img.isFlagged ? 'border-amber-500/60' : 'border-exam-border'
+              className={`card-elevated-hover rounded-2xl p-4 flex flex-col justify-between ${
+                img.isFlagged ? '!border-amber-500/70' : ''
               }`}
             >
               <div>
@@ -660,7 +691,7 @@ function CropInspector({
                   <span className="text-base font-bold text-white">Question {img.qNum}</span>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {subjectName && (
-                      <span className="text-xs bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 px-2 py-0.5 rounded font-semibold">
+                      <span className="text-xs bg-brand-purple/20 text-brand-purple-light border border-brand-purple/35 px-2 py-0.5 rounded font-semibold">
                         {subjectName}
                       </span>
                     )}
@@ -690,7 +721,7 @@ function CropInspector({
               <div className="flex justify-end pt-2 border-t border-exam-border/40">
                 <button
                   onClick={() => onRecrop(img.qNum)}
-                  className="px-4 py-1.5 bg-indigo-600/30 hover:bg-indigo-600 border border-indigo-500/50 text-indigo-300 hover:text-white rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5"
+                  className="px-4 py-1.5 bg-brand-purple/25 hover:bg-brand-purple border border-brand-purple/50 text-brand-purple-light hover:text-[#161616] rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5"
                 >
                   ✂ Re-Crop
                 </button>
@@ -910,7 +941,7 @@ function ReCropModal({
                 type="checkbox"
                 checked={isStitchMode}
                 onChange={(e) => setIsStitchMode(e.target.checked)}
-                className="w-4 h-4 accent-indigo-500"
+                className="w-4 h-4 accent-[#B58863]"
               />
               2-Box Stitch Mode (Cross-column/page)
             </label>
@@ -920,7 +951,7 @@ function ReCropModal({
                 <button
                   onClick={() => setActiveBoxIndex(0)}
                   className={`px-3 py-1 rounded text-xs font-semibold ${
-                    activeBoxIndex === 0 ? 'bg-indigo-600 text-white' : 'bg-exam-card text-slate-400'
+                    activeBoxIndex === 0 ? 'bg-brand-purple text-[#161616]' : 'bg-exam-card text-exam-muted'
                   }`}
                 >
                   Box 1 {boxes[0] ? '✓' : ''}
@@ -928,7 +959,7 @@ function ReCropModal({
                 <button
                   onClick={() => setActiveBoxIndex(1)}
                   className={`px-3 py-1 rounded text-xs font-semibold ${
-                    activeBoxIndex === 1 ? 'bg-indigo-600 text-white' : 'bg-exam-card text-slate-400'
+                    activeBoxIndex === 1 ? 'bg-brand-purple text-[#161616]' : 'bg-exam-card text-exam-muted'
                   }`}
                 >
                   Box 2 {boxes[1] ? '✓' : ''}
@@ -964,7 +995,7 @@ function ReCropModal({
               {/* Saved Box 1 */}
               {boxes[0] && boxes[0].pageNumber === currentPage && (
                 <div
-                  className="absolute border-2 border-indigo-400 bg-indigo-500/20 pointer-events-none"
+                  className="absolute border-2 border-[#B58863] bg-[#B58863]/20 pointer-events-none"
                   style={{
                     left: `${boxes[0].x1 / 10}%`,
                     top: `${boxes[0].y1 / 10}%`,
@@ -972,7 +1003,7 @@ function ReCropModal({
                     height: `${(boxes[0].y2 - boxes[0].y1) / 10}%`,
                   }}
                 >
-                  <span className="bg-indigo-600 text-white text-[10px] px-1 rounded absolute top-0 left-0">
+                  <span className="bg-[#B58863] text-[#161616] font-bold text-[10px] px-1 rounded absolute top-0 left-0">
                     Box 1
                   </span>
                 </div>
@@ -981,7 +1012,7 @@ function ReCropModal({
               {/* Saved Box 2 */}
               {boxes[1] && boxes[1].pageNumber === currentPage && (
                 <div
-                  className="absolute border-2 border-purple-400 bg-purple-500/20 pointer-events-none"
+                  className="absolute border-2 border-[#7FA3AE] bg-[#7FA3AE]/20 pointer-events-none"
                   style={{
                     left: `${boxes[1].x1 / 10}%`,
                     top: `${boxes[1].y1 / 10}%`,
@@ -989,7 +1020,7 @@ function ReCropModal({
                     height: `${(boxes[1].y2 - boxes[1].y1) / 10}%`,
                   }}
                 >
-                  <span className="bg-purple-600 text-white text-[10px] px-1 rounded absolute top-0 left-0">
+                  <span className="bg-[#3D4D55] text-white font-bold text-[10px] px-1 rounded absolute top-0 left-0">
                     Box 2
                   </span>
                 </div>
@@ -1026,7 +1057,7 @@ function ReCropModal({
             <button
               onClick={handleApplyCrop}
               disabled={boxes.length === 0}
-              className="px-6 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-xl text-sm font-bold shadow-md"
+              className="px-6 py-2 bg-brand-purple hover:bg-brand-purple-dark disabled:opacity-40 text-[#161616] rounded-xl text-sm font-bold shadow-md"
             >
               Apply & Save Crop
             </button>
@@ -1139,7 +1170,7 @@ function AnswerKeyTab({
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       {/* Upload Solutions PDF Card */}
-      <div className="bg-exam-surface rounded-2xl border border-exam-border p-6">
+      <div className="card-elevated rounded-3xl p-6">
         <h3 className="font-bold text-white text-base mb-1">
           Upload Coaching Answer Key or Hint & Solutions PDF (1-Click Extract)
         </h3>
@@ -1160,16 +1191,16 @@ function AnswerKeyTab({
           />
           <label
             htmlFor="sol-pdf-upload"
-            className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-sm cursor-pointer transition-colors"
+            className="px-6 py-2.5 bg-brand-purple hover:bg-brand-purple-dark text-[#161616] font-semibold rounded-xl text-sm cursor-pointer transition-colors"
           >
             {loading ? 'Extracting Answers…' : '📁 Choose Answer Key / Solutions PDF'}
           </label>
-          {status && <span className="text-xs text-indigo-400 font-mono">{status}</span>}
+          {status && <span className="text-xs text-brand-purple-light font-mono">{status}</span>}
         </div>
       </div>
 
       {/* Quick Paste Box */}
-      <div className="bg-exam-surface rounded-2xl border border-exam-border p-6 space-y-3">
+      <div className="card-elevated rounded-3xl p-6 space-y-3">
         <h3 className="font-bold text-slate-200 text-sm">Or Paste Answer Key Text</h3>
         <p className="text-slate-400 text-xs font-mono">
           Format: 1.(D) 2.(A,B) 5.(160) 8.(1.72-1.75) 12.(0)
@@ -1178,12 +1209,12 @@ function AnswerKeyTab({
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
-            className="flex-1 h-24 bg-exam-card border border-exam-border rounded-xl p-3 font-mono text-xs text-slate-200 resize-none focus:outline-none focus:border-indigo-500"
+            className="flex-1 h-24 bg-exam-card border border-exam-border rounded-xl p-3 font-mono text-xs text-slate-200 resize-none focus:outline-none focus:border-brand-purple"
             placeholder="Paste raw answer key text here…"
           />
           <button
             onClick={handleParseText}
-            className="px-5 py-2 bg-exam-card border border-exam-border hover:border-indigo-500 text-slate-200 font-semibold rounded-xl text-sm self-start"
+            className="px-5 py-2 bg-exam-card border border-exam-border hover:border-brand-purple text-slate-200 font-semibold rounded-xl text-sm self-start"
           >
             Parse Text
           </button>
@@ -1191,12 +1222,12 @@ function AnswerKeyTab({
       </div>
 
       {/* Editable Answers Grid */}
-      <div className="bg-exam-surface rounded-2xl border border-exam-border p-6">
+      <div className="card-elevated rounded-3xl p-6">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-bold text-slate-200 text-sm">Verified Answers Table</h3>
           <button
             onClick={handleSaveManual}
-            className="px-6 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-sm transition-colors"
+            className="px-6 py-2 bg-brand-purple hover:bg-brand-purple-dark text-[#161616] font-bold rounded-xl text-sm transition-colors"
           >
             Save Answers
           </button>
@@ -1207,7 +1238,7 @@ function AnswerKeyTab({
             <div key={entry.qNum} className="flex items-center gap-1.5 bg-exam-card border border-exam-border/60 p-2 rounded-lg">
               <span className="text-xs font-bold text-slate-400 w-8">Q{entry.qNum}</span>
               <input
-                className="flex-1 bg-exam-bg border border-exam-border rounded px-2 py-1 text-xs text-white font-mono uppercase focus:outline-none focus:border-indigo-500"
+                className="flex-1 bg-exam-bg border border-exam-border rounded px-2 py-1 text-xs text-white font-mono uppercase focus:outline-none focus:border-brand-purple"
                 placeholder="A / A,B / 60"
                 value={entry.answer}
                 onChange={(e) => {
@@ -1227,7 +1258,7 @@ function AnswerKeyTab({
                       prev.map((item) => (item.qNum === entry.qNum ? { ...item, isBonus: checked } : item))
                     );
                   }}
-                  className="w-3 h-3 accent-purple-500"
+                  className="w-3 h-3 accent-[#B58863]"
                 />
                 Bonus
               </label>

@@ -11,23 +11,30 @@ import React, {
   useRef,
   useMemo,
 } from 'react';
-import { useAppContext } from '../context/AppContext';
+import { useAppContext, createExamSession } from '../context/AppContext';
 import * as pdfjsLib from 'pdfjs-dist';
 import {
   getQuestionImage,
   getAllQuestionImages,
   getConstantsImage,
   saveSession,
+  deleteActiveSessionsForPaper,
   getPaperPdf,
   getAnswerKey,
   saveResult,
 } from '../services/dbService';
 import { evaluateFullTest } from '../utils/markingEngine';
 import {
+  beginExamSession,
   finalizeSessionForSubmit,
   getRemainingExamMs,
   pauseExamSession,
 } from '../utils/examTimer';
+import {
+  getToggledMarkStatus,
+  mapShortcutKeyToOption,
+  resolveCbtInterfaceMode,
+} from '../utils/examInterfaceHelpers';
 import {
   ExamSession,
   QuestionStatus,
@@ -41,6 +48,7 @@ import {
   PaletteShapeIcon,
 } from '../components/exam/PaletteIcons';
 import ExamInstructionsScreen from '../components/exam/ExamInstructionsScreen';
+import ModernDarkExamLayout from '../components/exam/ModernDarkExamLayout';
 import {
   ExamSummaryModal,
   ConfirmSubmitModal,
@@ -372,6 +380,7 @@ export default function ExamView() {
   const session = state.activeSession!;
   const paper = state.activePaper!;
   const isDark = state.settings.theme === 'DARK';
+  const cbtInterface = resolveCbtInterfaceMode(state.settings.cbtInterface);
   const candidateName = state.settings.candidateName?.trim() || 'Candidate';
 
   const flatSections = useMemo(() => getFlatSections(paper), [paper]);
@@ -402,6 +411,7 @@ export default function ExamView() {
   const [showSourcePdf, setShowSourcePdf] = useState(false);
   const [showFullQuestion, setShowFullQuestion] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [showStartFreshConfirm, setShowStartFreshConfirm] = useState(false);
   const [showPaletteMobile, setShowPaletteMobile] = useState(false);
   const [isPaletteCollapsed, setIsPaletteCollapsed] = useState(false);
   const [paletteScope, setPaletteScope] = useState<'SECTION' | 'SUBJECT' | 'ALL'>('SECTION');
@@ -502,7 +512,7 @@ export default function ExamView() {
     [activeQ, updateQuestion]
   );
 
-  // Keyboard shortcuts (A/B/C/D for single correct when not inside inputs/modals)
+  // Keyboard shortcuts (A-D / 1-4 option select, Left/Right navigation)
   useEffect(() => {
     if (!instructionsAccepted) return;
     const handler = (e: KeyboardEvent) => {
@@ -519,17 +529,43 @@ export default function ExamView() {
         submitStep !== 'NONE' ||
         showInstructionsModal ||
         showQuestionPaperModal ||
-        showExitConfirm
+        showExitConfirm ||
+        showStartFreshConfirm ||
+        showFullQuestion ||
+        showConstants ||
+        showSourcePdf
       ) {
         return;
       }
-      const key = e.key.toUpperCase();
+
+      if (e.key === 'ArrowLeft') {
+        if (session.activeQNum > 1) {
+          e.preventDefault();
+          navigateToQuestion(session.activeQNum - 1);
+        }
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const nextQ =
+          session.activeQNum < paper.totalQuestions ? session.activeQNum + 1 : 1;
+        navigateToQuestion(nextQ);
+        return;
+      }
+
+      const option = mapShortcutKeyToOption(e.key);
+      if (!option) return;
+
       const qType = activeSectionEntry?.section.questionType;
-      if (
-        ['A', 'B', 'C', 'D'].includes(key) &&
-        (qType === 'SINGLE_CORRECT' || qType === 'MATCHING_LIST')
-      ) {
-        setResponse({ type: 'single', value: key });
+      if (qType === 'SINGLE_CORRECT' || qType === 'MATCHING_LIST') {
+        setResponse({ type: 'single', value: option });
+      } else if (qType === 'MULTI_CORRECT') {
+        const current =
+          activeQ.response?.type === 'multi' ? activeQ.response.values : [];
+        const next = current.includes(option)
+          ? current.filter((v) => v !== option)
+          : [...current, option];
+        setResponse({ type: 'multi', values: next });
       }
     };
     window.addEventListener('keydown', handler);
@@ -537,11 +573,19 @@ export default function ExamView() {
   }, [
     instructionsAccepted,
     activeSectionEntry,
+    activeQ.response,
+    session.activeQNum,
+    paper.totalQuestions,
+    navigateToQuestion,
     setResponse,
     submitStep,
     showInstructionsModal,
     showQuestionPaperModal,
     showExitConfirm,
+    showStartFreshConfirm,
+    showFullQuestion,
+    showConstants,
+    showSourcePdf,
   ]);
 
   const handleMultiToggle = (letter: string) => {
@@ -575,6 +619,18 @@ export default function ExamView() {
 
   const clearResponse = () => {
     updateQuestion({ ...activeQ, response: undefined, status: 'NOT_ANSWERED' });
+  };
+
+  const handleToggleMarkCurrent = () => {
+    updateQuestion({ ...activeQ, status: getToggledMarkStatus(activeQ) });
+  };
+
+  const handleConfirmStartFresh = async () => {
+    await deleteActiveSessionsForPaper(paper.id);
+    const fresh = beginExamSession(createExamSession(paper), Date.now());
+    await saveSession(fresh);
+    setShowStartFreshConfirm(false);
+    dispatch({ type: 'SET_SESSION', session: fresh });
   };
 
   const handleConfirmExit = async () => {
@@ -617,6 +673,8 @@ export default function ExamView() {
         paper={paper}
         candidateName={candidateName}
         isDark={isDark}
+        cbtInterface={cbtInterface}
+        onChangeCbtInterface={(mode) => updateSettings({ cbtInterface: mode })}
         onToggleTheme={() =>
           updateSettings({ theme: isDark ? 'LIGHT' : 'DARK' })
         }
@@ -663,10 +721,64 @@ export default function ExamView() {
   return (
     <div
       className={`h-screen flex flex-col overflow-hidden ${
-        isDark ? 'bg-[#0B111D] text-slate-100' : 'bg-[#F4F6F9] text-slate-900'
+        cbtInterface === 'DEFAULT'
+          ? 'bg-app-gradient text-[#EDF1F5]'
+          : isDark
+          ? 'bg-[#0B111D] text-slate-100'
+          : 'bg-[#F4F6F9] text-slate-900'
       }`}
     >
-      {/* ================= 1. TOP DARK UTILITY BAR ================= */}
+      {cbtInterface === 'DEFAULT' ? (
+        <ModernDarkExamLayout
+          paper={paper}
+          session={session}
+          activeQ={activeQ}
+          flatSections={flatSections}
+          activeSectionEntry={activeSectionEntry}
+          questionImageUrl={questionImageUrl}
+          imageLoading={imageLoading}
+          constantsImageUrl={constantsImageUrl}
+          invertQuestionImage={state.settings.invertQuestionImage}
+          zoomScale={zoomScale}
+          isPaletteCollapsed={isPaletteCollapsed}
+          showPaletteMobile={showPaletteMobile}
+          paletteScope={paletteScope}
+          onSetPaletteScope={setPaletteScope}
+          onTogglePaletteCollapsed={() => setIsPaletteCollapsed((c) => !c)}
+          onSetShowPaletteMobile={setShowPaletteMobile}
+          onBack={() => setShowExitConfirm(true)}
+          onStartFresh={() => setShowStartFreshConfirm(true)}
+          onTogglePause={handleTogglePause}
+          onToggleInvertImage={() =>
+            updateSettings({
+              invertQuestionImage: !state.settings.invertQuestionImage,
+            })
+          }
+          onChangeZoom={setZoomScale}
+          onOpenInstructions={() => setShowInstructionsModal(true)}
+          onOpenQuestionPaper={() => setShowQuestionPaperModal(true)}
+          onOpenConstants={() => setShowConstants(true)}
+          onOpenFullQuestion={() => setShowFullQuestion(true)}
+          onOpenSourcePdf={() => setShowSourcePdf(true)}
+          onSubmitClick={() => setSubmitStep('SUMMARY')}
+          onNavigateQuestion={navigateToQuestion}
+          onSetResponse={setResponse}
+          onMultiToggle={handleMultiToggle}
+          onClearResponse={clearResponse}
+          onToggleMarkCurrent={handleToggleMarkCurrent}
+          onMarkAndNext={handleMarkForReviewAndNext}
+          onSaveAndNext={handleSaveAndNext}
+          countdownElement={
+            <CountdownTimer
+              session={session}
+              durationMinutes={paper.durationMinutes}
+              onExpire={finalizeSubmitExam}
+            />
+          }
+        />
+      ) : (
+        <>
+          {/* ================= 1. TOP DARK UTILITY BAR ================= */}
       <header className="h-10 bg-[#2C3038] text-white px-3 sm:px-4 flex items-center justify-between gap-2 flex-shrink-0 border-b border-black/30">
         {/* Left: Back Button + MockForge Brand */}
         <div className="flex items-center gap-2.5 min-w-0">
@@ -1509,6 +1621,8 @@ export default function ExamView() {
           </aside>
         )}
       </div>
+        </>
+      )}
 
       {/* ================= 4. MODALS ================= */}
 
@@ -1517,6 +1631,7 @@ export default function ExamView() {
         <ExamSummaryModal
           paper={paper}
           questions={session.questions}
+          modernDark={cbtInterface === 'DEFAULT'}
           onClose={() => setSubmitStep('NONE')}
           onProceedToConfirm={() => setSubmitStep('CONFIRM')}
         />
@@ -1524,6 +1639,7 @@ export default function ExamView() {
 
       {submitStep === 'CONFIRM' && (
         <ConfirmSubmitModal
+          modernDark={cbtInterface === 'DEFAULT'}
           onCancel={() => setSubmitStep('SUMMARY')}
           onConfirm={finalizeSubmitExam}
         />
@@ -1686,7 +1802,7 @@ export default function ExamView() {
           <div
             onClick={(e) => e.stopPropagation()}
             className={`rounded-2xl border p-6 max-w-md w-full space-y-4 shadow-2xl ${
-              isDark
+              isDark || cbtInterface === 'DEFAULT'
                 ? 'bg-exam-surface border-exam-border text-exam-text'
                 : 'bg-white border-slate-300 text-slate-900'
             }`}
@@ -1699,7 +1815,7 @@ export default function ExamView() {
                 <h3 className="text-lg font-bold">Leave Exam &amp; Go Back?</h3>
                 <p
                   className={`text-sm mt-1 leading-relaxed ${
-                    isDark ? 'text-exam-muted' : 'text-slate-600'
+                    isDark || cbtInterface === 'DEFAULT' ? 'text-exam-muted' : 'text-slate-600'
                   }`}
                 >
                   Your answers and question progress are saved automatically in your
@@ -1714,7 +1830,7 @@ export default function ExamView() {
                 type="button"
                 onClick={() => setShowExitConfirm(false)}
                 className={`px-4 py-2 rounded-xl text-sm font-semibold border transition-colors ${
-                  isDark
+                  isDark || cbtInterface === 'DEFAULT'
                     ? 'bg-exam-card border-exam-border text-exam-text hover:border-brand-purple'
                     : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
                 }`}
@@ -1727,6 +1843,48 @@ export default function ExamView() {
                 className="px-4 py-2 rounded-xl text-sm font-bold bg-red-600 hover:bg-red-500 text-white shadow-sm transition-colors"
               >
                 Yes, Save &amp; Go Back
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Start Fresh Confirmation Modal */}
+      {showStartFreshConfirm && (
+        <div
+          className="modal-overlay p-4"
+          onClick={() => setShowStartFreshConfirm(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="rounded-2xl border p-6 max-w-md w-full space-y-4 shadow-2xl bg-[#202834] border-[#3E4E62] text-[#EDF1F5]"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-400 flex items-center justify-center text-lg flex-shrink-0">
+                ↺
+              </div>
+              <div>
+                <h3 className="text-lg font-bold">Start Test Fresh?</h3>
+                <p className="text-sm mt-1 leading-relaxed text-[#9AA8AA]">
+                  This will clear your current answers and reset the timer back to Q1. Are you sure you want to start fresh?
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowStartFreshConfirm(false)}
+                className="px-4 py-2 rounded-xl text-sm font-semibold border bg-[#181E28] border-[#3E4E62] text-[#E8CCB0] hover:border-[#D2AA85] transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmStartFresh}
+                className="px-4 py-2 rounded-xl text-sm font-bold bg-gradient-purple hover:brightness-105 text-[#181E28] shadow-sm transition-colors"
+              >
+                Yes, Start Fresh
               </button>
             </div>
           </div>

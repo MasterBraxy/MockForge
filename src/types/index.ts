@@ -221,6 +221,7 @@ export type AppView =
   | 'RESULTS';
 
 export type Theme = 'DARK' | 'LIGHT';
+export type CbtInterfaceMode = 'DEFAULT' | 'NTA';
 
 export interface AppSettings {
   geminiApiKey: string;
@@ -229,4 +230,5 @@ export interface AppSettings {
   defaultModel: string;
   fallbackModel?: string; // Optional fallback model if primary fails after retries
   candidateName?: string;
+  cbtInterface?: CbtInterfaceMode;
 }

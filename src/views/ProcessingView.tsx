@@ -21,14 +21,14 @@ export default function ProcessingView() {
   const currentStep = steps.reduce((acc, s, i) => (pct >= s.threshold ? i : acc), -1);
 
   return (
-    <div className="min-h-screen bg-exam-bg flex flex-col items-center justify-center gap-10 p-8">
+    <div className="min-h-screen bg-app-gradient flex flex-col items-center justify-center gap-10 p-8">
       {/* Animated Logo */}
       <div className="relative">
         <div className="w-20 h-20 rounded-2xl bg-gradient-brand flex items-center justify-center shadow-brand-purple text-3xl">
           📄
         </div>
         <div className="absolute inset-0 rounded-2xl animate-ping opacity-20"
-          style={{ background: 'linear-gradient(135deg, #6C63FF, #2EC4B6)' }} />
+          style={{ background: 'linear-gradient(135deg, #E5C4A6, #5D7085)' }} />
       </div>
 
       {/* Title */}
@@ -46,11 +46,11 @@ export default function ProcessingView() {
         <div className="w-full h-2.5 bg-exam-card rounded-full overflow-hidden border border-exam-border">
           <div
             className="h-full rounded-full transition-all duration-500 ease-out"
-            style={{
-              width: `${pct}%`,
-              background: 'linear-gradient(90deg, #6C63FF, #2EC4B6)',
-              boxShadow: pct > 0 ? '0 0 12px rgba(108, 99, 255, 0.5)' : 'none',
-            }}
+              style={{
+                width: `${pct}%`,
+                background: 'linear-gradient(90deg, #B88B67, #E5C4A6)',
+                boxShadow: pct > 0 ? '0 0 12px rgba(210, 170, 133, 0.45)' : 'none',
+              }}
           />
         </div>
       </div>

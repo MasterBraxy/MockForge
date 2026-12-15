@@ -531,7 +531,7 @@ export default function QuestionReviewDrawer({
                     onClick={() => handleSelectTag(t.id)}
                     className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
                       active
-                        ? 'bg-brand-purple/25 border-brand-purple text-white'
+                        ? 'bg-[#6C63FF]/25 border-[#6C63FF] text-white'
                         : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
                     }`}
                   >

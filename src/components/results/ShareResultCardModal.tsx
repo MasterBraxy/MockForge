@@ -242,7 +242,7 @@ export default function ShareResultCardModal({
                   )}
 
                   <div className="flex items-center gap-2 ml-auto">
-                    <div className="w-6 h-6 rounded-md bg-gradient-brand flex items-center justify-center text-[10px] font-black text-white">
+                    <div className="w-6 h-6 rounded-md bg-gradient-to-br from-[#6C63FF] to-[#2EC4B6] flex items-center justify-center text-[10px] font-black text-white">
                       MF
                     </div>
                     <span className="text-sm font-extrabold text-white">MockForge</span>

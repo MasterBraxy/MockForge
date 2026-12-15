@@ -530,7 +530,7 @@ export default function ResultsView() {
           {/* Brand Title */}
           <div className="px-5 py-4 border-b border-zinc-800/80 flex items-center justify-between gap-2 flex-shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-gradient-brand flex items-center justify-center flex-shrink-0 shadow-glow-purple">
+              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#6C63FF] to-[#2EC4B6] flex items-center justify-center flex-shrink-0 shadow-[0_0_20px_rgba(108,99,255,0.4)]">
                 <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
                 </svg>
@@ -748,7 +748,7 @@ export default function ResultsView() {
                 <div className="rounded-2xl bg-gradient-to-b from-[#0B1633] via-[#0B0F1A] to-[#0B0D12] border border-zinc-800/90 p-6 flex flex-col justify-between shadow-lg">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <span className="w-5 h-5 rounded bg-gradient-brand inline-flex items-center justify-center text-[10px] font-black text-white">
+                      <span className="w-5 h-5 rounded bg-gradient-to-br from-[#6C63FF] to-[#2EC4B6] inline-flex items-center justify-center text-[10px] font-black text-white">
                         M
                       </span>
                       <span className="font-bold text-sm text-white">
@@ -1113,7 +1113,7 @@ export default function ResultsView() {
                       onClick={() => setReviewFilter(key)}
                       className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
                         reviewFilter === key
-                          ? 'bg-brand-purple text-white border-brand-purple'
+                          ? 'bg-[#6C63FF] text-white border-[#6C63FF]'
                           : 'bg-[#0D0F14] border-zinc-800 text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
@@ -1505,10 +1505,10 @@ function SolutionViewerModal({
   return (
     <div className="modal-overlay p-4" onClick={onClose}>
       <div
-        className="bg-exam-surface border border-exam-border rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col p-6 shadow-2xl"
+        className="bg-[#161D2E] border border-[#252F47] rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between pb-4 border-b border-exam-border">
+        <div className="flex items-center justify-between pb-4 border-b border-[#252F47]">
           <div>
             <h3 className="font-bold text-lg text-white">
               Official Solution Viewer &nbsp;
@@ -1528,12 +1528,12 @@ function SolutionViewerModal({
           </button>
         </div>
 
-        <div className="flex items-center justify-between py-2 border-b border-exam-border/40 text-xs">
+        <div className="flex items-center justify-between py-2 border-b border-[#252F47]/40 text-xs">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage <= 1}
-              className="px-3 py-1.5 bg-exam-card border border-exam-border rounded text-slate-300 disabled:opacity-40"
+              className="px-3 py-1.5 bg-[#1A2235] border border-[#252F47] rounded text-slate-300 disabled:opacity-40"
             >
               ← Prev Page
             </button>
@@ -1543,7 +1543,7 @@ function SolutionViewerModal({
             <button
               onClick={() => setCurrentPage((p) => Math.min(numPages, p + 1))}
               disabled={currentPage >= numPages}
-              className="px-3 py-1.5 bg-exam-card border border-exam-border rounded text-slate-300 disabled:opacity-40"
+              className="px-3 py-1.5 bg-[#1A2235] border border-[#252F47] rounded text-slate-300 disabled:opacity-40"
             >
               Next Page →
             </button>

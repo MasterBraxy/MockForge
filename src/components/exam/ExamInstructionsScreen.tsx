@@ -4,13 +4,15 @@
 // ============================================================
 
 import React, { useState } from 'react';
-import { PaperMetadata } from '../../types';
+import { CbtInterfaceMode, PaperMetadata } from '../../types';
 import { CandidateAvatar, PaletteShapeIcon } from './PaletteIcons';
 
 interface ExamInstructionsScreenProps {
   paper: PaperMetadata;
   candidateName: string;
   isDark: boolean;
+  cbtInterface: CbtInterfaceMode;
+  onChangeCbtInterface: (mode: CbtInterfaceMode) => void;
   onToggleTheme: () => void;
   onUpdateCandidateName: (name: string) => void;
   onBack: () => void;
@@ -21,6 +23,8 @@ export default function ExamInstructionsScreen({
   paper,
   candidateName,
   isDark,
+  cbtInterface,
+  onChangeCbtInterface,
   onToggleTheme,
   onUpdateCandidateName,
   onBack,
@@ -29,6 +33,7 @@ export default function ExamInstructionsScreen({
   const [accepted, setAccepted] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState(candidateName);
+  const effectiveDark = cbtInterface === 'DEFAULT' || isDark;
 
   const handleSaveName = () => {
     const cleaned = nameInput.trim() || 'Candidate';
@@ -40,14 +45,14 @@ export default function ExamInstructionsScreen({
   return (
     <div
       className={`min-h-screen flex flex-col ${
-        isDark ? 'bg-[#0B111D] text-slate-100' : 'bg-white text-slate-800'
+        effectiveDark ? 'bg-app-gradient text-[#EDF1F5]' : 'bg-white text-slate-800'
       }`}
     >
       {/* Top Bar */}
       <header
-        className={`h-11 px-4 sm:px-6 flex items-center justify-between border-b flex-shrink-0 ${
-          isDark
-            ? 'bg-[#132238] border-[#25324B] text-white'
+        className={`h-12 px-4 sm:px-6 flex items-center justify-between border-b flex-shrink-0 ${
+          effectiveDark
+            ? 'bg-[#0B1920]/85 backdrop-blur-md border-white/10 text-[#EDF1F5]'
             : 'bg-[#DCEAF7] border-[#BBD4EC] text-[#1E293B]'
         }`}
       >
@@ -56,8 +61,8 @@ export default function ExamInstructionsScreen({
             type="button"
             onClick={onBack}
             className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors ${
-              isDark
-                ? 'bg-[#1D2D47] border-[#334563] text-slate-200 hover:border-brand-purple'
+              effectiveDark
+                ? 'bg-[#2A3544] border-[#3E4E62] text-[#E8CCB0] hover:border-[#D2AA85]'
                 : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-white'
             }`}
           >
@@ -68,8 +73,8 @@ export default function ExamInstructionsScreen({
           </span>
           <span
             className={`hidden sm:inline-block text-[11px] font-semibold px-2 py-0.5 rounded ${
-              isDark
-                ? 'bg-brand-purple/25 text-brand-purple-light'
+              effectiveDark
+                ? 'bg-[#D2AA85]/18 text-[#E8CCB0] border border-[#D2AA85]/35'
                 : 'bg-[#2D70B6]/15 text-[#1B4F8C]'
             }`}
           >
@@ -81,17 +86,54 @@ export default function ExamInstructionsScreen({
           <span className="hidden md:inline text-xs font-medium opacity-80 truncate max-w-xs">
             {paper.title}
           </span>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors ${
-              isDark
-                ? 'bg-[#1D2D47] border-[#334563] text-amber-300 hover:border-amber-400'
-                : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-white'
+          {/* Interface Mode Quick Toggle right before Exam */}
+          <div
+            className={`inline-flex items-center rounded-lg p-0.5 border text-[11px] font-bold ${
+              effectiveDark
+                ? 'bg-[#181E28] border-[#3E4E62]'
+                : 'bg-white/90 border-slate-300'
             }`}
           >
-            {isDark ? '☀ Light' : '🌙 Dark'}
-          </button>
+            <button
+              type="button"
+              onClick={() => onChangeCbtInterface('DEFAULT')}
+              className={`px-2.5 py-1 rounded-md transition-colors ${
+                cbtInterface === 'DEFAULT'
+                  ? 'bg-gradient-purple text-[#181E28]'
+                  : effectiveDark
+                  ? 'text-[#9AA8AA] hover:text-[#EDF1F5]'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Default Dark
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeCbtInterface('NTA')}
+              className={`px-2.5 py-1 rounded-md transition-colors ${
+                cbtInterface === 'NTA'
+                  ? 'bg-[#2D70B6] text-white'
+                  : effectiveDark
+                  ? 'text-[#9AA8AA] hover:text-[#EDF1F5]'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              NTA CBT
+            </button>
+          </div>
+          {cbtInterface === 'NTA' && (
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors ${
+                isDark
+                  ? 'bg-[#2A3544] border-[#3E4E62] text-[#E8CCB0] hover:border-[#D2AA85]'
+                  : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-white'
+              }`}
+            >
+              {isDark ? '☀ Light' : '🌙 Dark'}
+            </button>
+          )}
         </div>
       </header>
 
@@ -343,17 +385,23 @@ export default function ExamInstructionsScreen({
           {/* Sticky Bottom Declaration Bar */}
           <div
             className={`px-5 sm:px-10 py-4 border-t space-y-3 flex-shrink-0 ${
-              isDark
-                ? 'bg-[#101827] border-[#25324B]'
+              effectiveDark
+                ? 'bg-[#0B1920]/85 backdrop-blur-md border-white/10'
                 : 'bg-[#FAFAFA] border-slate-300'
             }`}
           >
             <div
               className={`text-center text-xs sm:text-sm font-medium ${
-                isDark ? 'text-rose-400' : 'text-[#C0392B]'
+                effectiveDark ? 'text-[#E8CCB0]' : 'text-[#C0392B]'
               }`}
             >
-              All questions will appear in your configured mode ({isDark ? 'Dark CBT' : 'Light CBT'} — switchable anytime).
+              Launching in{' '}
+              <strong>
+                {cbtInterface === 'DEFAULT'
+                  ? 'Modern Dark CBT (Default)'
+                  : `NTA Official CBT (${isDark ? 'Dark' : 'Light'})`}
+              </strong>{' '}
+              — switchable above before starting.
             </div>
 
             <label className="flex items-start gap-3 text-xs sm:text-sm cursor-pointer max-w-4xl mx-auto">
@@ -361,7 +409,7 @@ export default function ExamInstructionsScreen({
                 type="checkbox"
                 checked={accepted}
                 onChange={(e) => setAccepted(e.target.checked)}
-                className="mt-0.5 w-4 h-4 accent-[#2D70B6] cursor-pointer flex-shrink-0"
+                className="mt-0.5 w-4 h-4 accent-[#D2AA85] cursor-pointer flex-shrink-0"
               />
               <span className="leading-snug opacity-90">
                 I have read and understood the instructions. I understand the marking scheme, section navigation,
@@ -375,11 +423,13 @@ export default function ExamInstructionsScreen({
                 type="button"
                 disabled={!accepted}
                 onClick={onBegin}
-                className={`px-8 py-2.5 rounded text-sm font-bold transition-all shadow-sm ${
+                className={`px-8 py-2.5 rounded-lg text-sm font-bold transition-all shadow-sm ${
                   accepted
-                    ? 'bg-[#2D70B6] hover:bg-[#1E5B9A] text-white cursor-pointer'
-                    : isDark
-                    ? 'bg-[#1D3554] text-slate-400 cursor-not-allowed'
+                    ? cbtInterface === 'DEFAULT'
+                      ? 'bg-gradient-purple hover:brightness-105 text-[#181E28] cursor-pointer'
+                      : 'bg-[#2D70B6] hover:bg-[#1E5B9A] text-white cursor-pointer'
+                    : effectiveDark
+                    ? 'bg-[#252E3D] text-[#9AA8AA] cursor-not-allowed'
                     : 'bg-[#8EB6DF] text-white cursor-not-allowed'
                 }`}
               >
@@ -391,9 +441,9 @@ export default function ExamInstructionsScreen({
 
         {/* Right Candidate Profile Column */}
         <aside
-          className={`hidden lg:flex lg:w-64 xl:w-72 flex-col items-center pt-10 px-6 border-l flex-shrink-0 ${
-            isDark
-              ? 'bg-[#0F172A] border-[#25324B]'
+          className={`hidden lg:flex lg:w-72 flex-col items-center pt-8 px-6 border-l flex-shrink-0 ${
+            effectiveDark
+              ? 'bg-[#0B1920]/65 backdrop-blur-md border-white/10'
               : 'bg-white border-slate-300'
           }`}
         >
@@ -452,10 +502,57 @@ export default function ExamInstructionsScreen({
             </div>
           )}
 
+          {/* CBT Interface Mode Selector Card */}
           <div
-            className={`mt-8 w-full rounded-lg border p-3.5 text-xs space-y-1.5 ${
-              isDark
-                ? 'bg-[#131E33] border-[#25324B] text-slate-300'
+            className={`mt-6 w-full rounded-xl border p-3.5 text-xs space-y-2 ${
+              effectiveDark
+                ? 'bg-[#1D2430] border-[#3E4E62] text-[#EDF1F5]'
+                : 'bg-slate-50 border-slate-200 text-slate-700'
+            }`}
+          >
+            <div className="font-bold uppercase tracking-wider text-[10px] opacity-75">
+              Choose Exam Interface
+            </div>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => onChangeCbtInterface('DEFAULT')}
+                className={`w-full text-left px-3 py-2 rounded-lg border transition-colors ${
+                  cbtInterface === 'DEFAULT'
+                    ? 'bg-gradient-purple border-[#E5C4A6] text-[#181E28] font-bold'
+                    : effectiveDark
+                    ? 'bg-[#181E28] border-[#3E4E62] text-[#9AA8AA] hover:text-[#EDF1F5]'
+                    : 'bg-white border-slate-300 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <div>Default · Modern Dark</div>
+                <div className="text-[10px] font-normal opacity-80">
+                  Slate navy &amp; champagne-bronze UI
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeCbtInterface('NTA')}
+                className={`w-full text-left px-3 py-2 rounded-lg border transition-colors ${
+                  cbtInterface === 'NTA'
+                    ? 'bg-[#2D70B6] border-[#2D70B6] text-white font-bold'
+                    : effectiveDark
+                    ? 'bg-[#181E28] border-[#3E4E62] text-[#9AA8AA] hover:text-[#EDF1F5]'
+                    : 'bg-white border-slate-300 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <div>NTA Official CBT</div>
+                <div className="text-[10px] font-normal opacity-80">
+                  Classic TCS iON exam simulation
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div
+            className={`mt-4 w-full rounded-xl border p-3.5 text-xs space-y-1.5 ${
+              effectiveDark
+                ? 'bg-[#1D2430] border-[#3E4E62] text-[#E8CCB0]'
                 : 'bg-slate-50 border-slate-200 text-slate-600'
             }`}
           >

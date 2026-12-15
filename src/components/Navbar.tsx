@@ -83,7 +83,7 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
 
   return (
     <>
-      <nav className="sticky top-0 z-40 border-b border-exam-border/80 bg-brand-navy/85 backdrop-blur-md">
+      <nav className="sticky top-0 z-40 border-b border-white/10 bg-[#0B1920]/90 backdrop-blur-md shadow-[0_8px_28px_rgba(4,10,14,0.42)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           {/* Brand Logo */}
           <button
@@ -109,39 +109,39 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
 
           {/* Primary Center Links: Home · Upload · Tests */}
           <div className="flex items-center gap-1 sm:gap-1.5 bg-exam-surface/90 border border-exam-border p-1 rounded-xl">
-            <button
-              type="button"
-              onClick={goHome}
-              className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
-                activeNav === 'HOME'
-                  ? 'bg-brand-purple text-white shadow-glow-purple'
-                  : 'text-exam-muted hover:text-exam-text'
-              }`}
-            >
-              Home
-            </button>
+              <button
+                type="button"
+                onClick={goHome}
+                className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+                  activeNav === 'HOME'
+                    ? 'bg-brand-purple text-[#161616] shadow-glow-purple'
+                    : 'text-exam-muted hover:text-exam-text'
+                }`}
+              >
+                Home
+              </button>
 
-            <button
-              type="button"
-              onClick={goUpload}
-              className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
-                activeNav === 'UPLOAD'
-                  ? 'bg-brand-purple text-white shadow-glow-purple'
-                  : 'text-exam-muted hover:text-exam-text'
-              }`}
-            >
-              <span>Upload</span>
-            </button>
+              <button
+                type="button"
+                onClick={goUpload}
+                className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
+                  activeNav === 'UPLOAD'
+                    ? 'bg-brand-purple text-[#161616] shadow-glow-purple'
+                    : 'text-exam-muted hover:text-exam-text'
+                }`}
+              >
+                <span>Upload</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={goTests}
-              className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
-                activeNav === 'TESTS'
-                  ? 'bg-brand-purple text-white shadow-glow-purple'
-                  : 'text-exam-muted hover:text-exam-text'
-              }`}
-            >
+              <button
+                type="button"
+                onClick={goTests}
+                className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 ${
+                  activeNav === 'TESTS'
+                    ? 'bg-brand-purple text-[#161616] shadow-glow-purple'
+                    : 'text-exam-muted hover:text-exam-text'
+                }`}
+              >
               <span>Tests</span>
               {totalPapersCount > 0 && (
                 <span
@@ -181,7 +181,7 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
             <button
               type="button"
               onClick={goTests}
-              className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-gradient-purple shadow-glow-purple hover:brightness-110 transition-all"
+              className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold text-[#161616] bg-gradient-purple shadow-glow-purple hover:brightness-110 transition-all"
             >
               <span>Start a Test</span>
               <span>→</span>
@@ -278,6 +278,39 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
                 </div>
               </div>
 
+              {/* CBT Exam Interface Mode */}
+              <div className="p-3.5 rounded-xl bg-exam-card border border-exam-border space-y-2">
+                <div>
+                  <span className="text-sm font-medium text-exam-text block">Default CBT Exam Interface</span>
+                  <span className="text-xs text-exam-muted">Choose between Modern Dark CBT or Classic Official NTA view</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: 'DEFAULT', label: 'Modern Dark (Default)', sub: 'Minimal slate & bronze UI' },
+                      { id: 'NTA', label: 'NTA Official CBT', sub: 'Classic TCS iON exam layout' },
+                    ] as const
+                  ).map((mode) => {
+                    const active = (state.settings.cbtInterface ?? 'DEFAULT') === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => updateSettings({ cbtInterface: mode.id })}
+                        className={`p-2.5 rounded-xl border text-left transition-all ${
+                          active
+                            ? 'bg-brand-purple/20 border-brand-purple text-exam-text shadow-sm'
+                            : 'bg-exam-surface border-exam-border text-exam-muted hover:text-exam-text'
+                        }`}
+                      >
+                        <div className="text-xs font-bold">{mode.label}</div>
+                        <div className="text-[10px] opacity-80 mt-0.5">{mode.sub}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Night-mode question inversion toggle */}
               <label className="flex items-center justify-between p-3.5 rounded-xl bg-exam-card border border-exam-border cursor-pointer">
                 <div>
@@ -306,7 +339,7 @@ export default function Navbar({ activeNav = 'HOME' }: NavbarProps) {
                 </button>
                 <button
                   onClick={handleSaveAllSettings}
-                  className="px-5 py-2 rounded-xl bg-brand-purple hover:bg-brand-purple-dark text-white text-sm font-semibold shadow-glow-purple transition-all"
+                  className="px-5 py-2 rounded-xl bg-brand-purple hover:bg-brand-purple-dark text-[#161616] text-sm font-bold shadow-glow-purple transition-all"
                 >
                   Save Settings
                 </button>

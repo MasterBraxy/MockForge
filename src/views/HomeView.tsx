@@ -61,35 +61,30 @@ export default function HomeView() {
   const readyPapersCount = papers.filter((p) => p.paperStatus !== 'UPCOMING').length;
 
   return (
-    <div className="min-h-screen bg-exam-bg text-exam-text flex flex-col overflow-x-hidden">
+    <div className="min-h-screen bg-app-gradient text-exam-text flex flex-col overflow-x-hidden">
       <Navbar activeNav="HOME" />
 
       {/* ================= HERO SECTION ================= */}
       <section className="relative pt-12 pb-16 sm:pt-20 sm:pb-24 px-4 sm:px-6 overflow-hidden">
-        {/* Background ambient glow */}
         <div
-          className="pointer-events-none absolute -top-32 left-1/4 w-[520px] h-[520px] rounded-full opacity-20 blur-[120px]"
-          style={{ background: 'radial-gradient(circle, #6C63FF, transparent 70%)' }}
-        />
-        <div
-          className="pointer-events-none absolute top-20 right-1/6 w-[420px] h-[420px] rounded-full opacity-15 blur-[120px]"
-          style={{ background: 'radial-gradient(circle, #2EC4B6, transparent 70%)' }}
+          className="pointer-events-none absolute -top-28 right-8 w-[460px] h-[460px] rounded-full opacity-20 blur-[120px]"
+          style={{ background: 'radial-gradient(circle, #E5C4A6, transparent 68%)' }}
         />
 
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 items-center relative z-10">
           {/* Hero Left: Copy & 2 CTAs */}
           <div className="lg:col-span-6 space-y-7 text-center lg:text-left">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-brand-purple/10 border border-brand-purple/30 text-xs font-semibold text-brand-purple-light tracking-wide">
-              <span className="w-2 h-2 rounded-full bg-brand-teal animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-brand-sand animate-pulse" />
               SLICE · PRACTICE · ANALYZE — 100% OFFLINE
             </div>
 
-            <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-black text-white leading-[1.1] tracking-tight">
+            <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-black text-exam-text leading-[1.1] tracking-tight">
               Smarter JEE Mock Prep in{' '}
               <span
                 className="block sm:inline"
                 style={{
-                  background: 'linear-gradient(135deg, #6C63FF 0%, #8B84FF 45%, #2EC4B6 100%)',
+                  background: 'linear-gradient(135deg, #F3DFCE 0%, #D2AA85 52%, #9AA8AA 100%)',
                   WebkitBackgroundClip: 'text',
                   WebkitTextFillColor: 'transparent',
                 }}
@@ -102,31 +97,31 @@ export default function HomeView() {
               Turn any JEE / coaching PDF into a crisp exam-grade computer-based test in seconds, or pick an unattempted paper straight from your saved Test Database and start immediately.
             </p>
 
-            {/* 2 Requested CTA Buttons */}
+            {/* 2 Requested CTA Buttons (editorial pill arrow style) */}
             <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 pt-1">
               <button
                 type="button"
                 onClick={scrollToUpload}
-                className="w-full sm:w-auto group flex items-center justify-center gap-2.5 px-7 py-4 rounded-2xl text-white font-bold text-base bg-gradient-purple shadow-brand-purple hover:shadow-glow-purple hover:scale-[1.02] active:scale-[0.98] transition-all"
+                className="w-full sm:w-auto group flex items-center justify-center gap-3 pl-6 pr-3.5 py-3 rounded-full text-[#10232A] font-extrabold text-base bg-gradient-purple shadow-brand-purple hover:shadow-glow-purple hover:scale-[1.02] active:scale-[0.98] transition-all"
               >
                 <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
                 </svg>
                 <span>Upload Section</span>
-                <span className="group-hover:translate-y-0.5 transition-transform">↓</span>
+                <span className="w-8 h-8 rounded-full bg-[#10232A]/15 flex items-center justify-center group-hover:translate-y-0.5 transition-transform">↓</span>
               </button>
 
               <button
                 type="button"
                 onClick={openTests}
-                className="w-full sm:w-auto group flex items-center justify-center gap-2.5 px-7 py-4 rounded-2xl font-bold text-base bg-exam-surface border border-brand-teal/40 text-exam-text hover:bg-brand-teal/10 hover:border-brand-teal shadow-card hover:shadow-glow-teal hover:scale-[1.02] active:scale-[0.98] transition-all"
+                className="w-full sm:w-auto group flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-full font-bold text-base bg-gradient-card border border-[#465667] text-exam-text hover:border-[#D2AA85] shadow-card hover:shadow-glow-purple hover:scale-[1.02] active:scale-[0.98] transition-all"
               >
-                <svg className="w-5 h-5 text-brand-teal" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <svg className="w-5 h-5 text-brand-purple-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
                 </svg>
                 <span>TESTS</span>
                 {unattemptedCount > 0 && (
-                  <span className="px-2 py-0.5 text-xs rounded-full bg-brand-teal text-brand-navy font-extrabold">
+                  <span className="px-2.5 py-0.5 text-xs rounded-full bg-gradient-purple text-[#10232A] font-extrabold">
                     {unattemptedCount} Ready
                   </span>
                 )}
@@ -147,47 +142,47 @@ export default function HomeView() {
             </div>
           </div>
 
-          {/* Hero Right: FlowStack-inspired Live SaaS Preview Dashboard */}
+          {/* Hero Right: Sweeping Multi-Tone Frosted Preview Dashboard Card */}
           <div className="lg:col-span-6">
-            <div className="relative rounded-3xl border border-exam-border bg-brand-navy/95 p-5 sm:p-6 shadow-card-hover">
+            <div className="relative rounded-tl-[36px] rounded-tr-3xl rounded-b-3xl card-elevated p-5 sm:p-6">
               {/* Top window chrome */}
-              <div className="flex items-center justify-between pb-4 mb-5 border-b border-exam-border/80">
+              <div className="flex items-center justify-between pb-4 mb-5 border-b border-white/10">
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-red-400/80" />
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-400/80" />
                   <span className="w-2.5 h-2.5 rounded-full bg-brand-teal" />
                   <span className="ml-2 text-xs font-mono text-exam-muted">mockforge.local / workspace</span>
                 </div>
-                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-brand-teal/15 text-brand-teal border border-brand-teal/30">
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white/10 text-brand-teal-light border border-white/15">
                   IndexedDB Synced
                 </span>
               </div>
 
-              {/* 3 Live KPI Cards (just like FlowStack reference!) */}
+              {/* 3 Live KPI Cards */}
               <div className="grid grid-cols-3 gap-3 mb-5">
-                <div className="rounded-2xl bg-exam-surface border border-exam-border p-3.5">
+                <div className="rounded-2xl card-inset p-3.5">
                   <div className="text-[11px] text-exam-muted font-medium">Ready in DB</div>
                   <div className="mt-1 flex items-baseline justify-between">
                     <span className="text-2xl font-black text-white">{readyPapersCount}</span>
-                    <span className="text-[11px] font-semibold text-brand-teal bg-brand-teal/15 px-1.5 py-0.5 rounded">
+                    <span className="text-[11px] font-semibold text-brand-teal-light bg-white/10 px-1.5 py-0.5 rounded">
                       Papers
                     </span>
                   </div>
                 </div>
-                <div className="rounded-2xl bg-exam-surface border border-exam-border p-3.5">
-                  <div className="text-[11px] text-exam-muted font-medium">Unattempted</div>
+                <div className="rounded-2xl bg-gradient-purple border border-[#F0D6BE]/40 p-3.5 shadow-glow-purple">
+                  <div className="text-[11px] text-[#181F29]/80 font-bold">Unattempted</div>
                   <div className="mt-1 flex items-baseline justify-between">
-                    <span className="text-2xl font-black text-brand-purple-light">{unattemptedCount}</span>
-                    <span className="text-[11px] font-semibold text-brand-purple-light bg-brand-purple/15 px-1.5 py-0.5 rounded">
+                    <span className="text-2xl font-black text-[#181F29]">{unattemptedCount}</span>
+                    <span className="text-[11px] font-extrabold text-[#181F29] bg-[#181F29]/12 px-1.5 py-0.5 rounded">
                       New
                     </span>
                   </div>
                 </div>
-                <div className="rounded-2xl bg-exam-surface border border-exam-border p-3.5">
+                <div className="rounded-2xl card-inset p-3.5">
                   <div className="text-[11px] text-exam-muted font-medium">Upcoming</div>
                   <div className="mt-1 flex items-baseline justify-between">
                     <span className="text-2xl font-black text-white">{upcomingCount}</span>
-                    <span className="text-[11px] font-semibold text-amber-400 bg-amber-400/15 px-1.5 py-0.5 rounded">
+                    <span className="text-[11px] font-semibold text-brand-purple-light bg-brand-purple/15 px-1.5 py-0.5 rounded">
                       {attemptedCount} Done
                     </span>
                   </div>
@@ -197,10 +192,10 @@ export default function HomeView() {
               {/* Two Bottom Mini Panels: Chart + Question Palette Preview */}
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
                 {/* Score / Readiness Curve */}
-                <div className="sm:col-span-7 rounded-2xl bg-exam-surface border border-exam-border p-4 flex flex-col justify-between">
+                <div className="sm:col-span-7 rounded-2xl card-inset p-4 flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-3">
                     <div>
-                      <div className="text-xs font-bold text-white">CBT Engine & Accuracy</div>
+                      <div className="text-xs font-bold text-white">CBT Engine &amp; Accuracy</div>
                       <div className="text-[11px] text-exam-muted">
                         {latestResults.length > 0
                           ? `Latest: ${latestResults[0].percentage.toFixed(0)}% score`
@@ -214,12 +209,13 @@ export default function HomeView() {
                   <svg viewBox="0 0 260 80" className="w-full h-20 overflow-visible">
                     <defs>
                       <linearGradient id="heroCurveFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#6C63FF" stopOpacity="0.45" />
-                        <stop offset="100%" stopColor="#2EC4B6" stopOpacity="0" />
+                        <stop offset="0%" stopColor="#E5C4A6" stopOpacity="0.48" />
+                        <stop offset="100%" stopColor="#19202B" stopOpacity="0" />
                       </linearGradient>
                       <linearGradient id="heroCurveLine" x1="0" y1="0" x2="1" y2="0">
-                        <stop offset="0%" stopColor="#6C63FF" />
-                        <stop offset="100%" stopColor="#2EC4B6" />
+                        <stop offset="0%" stopColor="#B88B67" />
+                        <stop offset="60%" stopColor="#E5C4A6" />
+                        <stop offset="100%" stopColor="#C0CCCE" />
                       </linearGradient>
                     </defs>
                     <path
@@ -233,13 +229,13 @@ export default function HomeView() {
                       strokeWidth="3"
                       strokeLinecap="round"
                     />
-                    <circle cx="198" cy="24" r="4" fill="#6C63FF" stroke="#F8FAFC" strokeWidth="1.5" />
-                    <circle cx="256" cy="10" r="4.5" fill="#2EC4B6" stroke="#F8FAFC" strokeWidth="1.5" />
+                    <circle cx="198" cy="24" r="4" fill="#D2AA85" stroke="#19202B" strokeWidth="1.5" />
+                    <circle cx="256" cy="10" r="4.5" fill="#E5C4A6" stroke="#19202B" strokeWidth="1.5" />
                   </svg>
                 </div>
 
                 {/* Live Queue Quick Card */}
-                <div className="sm:col-span-5 rounded-2xl bg-exam-surface border border-exam-border p-4 flex flex-col justify-between gap-3">
+                <div className="sm:col-span-5 rounded-2xl card-inset p-4 flex flex-col justify-between gap-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-white">Ready Papers</span>
                     <button
@@ -360,7 +356,7 @@ export default function HomeView() {
           ].map((feat) => (
             <div
               key={feat.title}
-              className="group rounded-2xl bg-exam-surface/75 border border-exam-border p-6 hover:border-brand-purple/50 hover:bg-exam-surface transition-all hover:shadow-card"
+              className="group rounded-3xl card-elevated-hover p-6"
             >
               <div className="w-11 h-11 rounded-xl bg-exam-card border border-exam-border flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
                 {feat.icon}
@@ -377,7 +373,7 @@ export default function HomeView() {
 
       {/* ================= QUICK TESTS DATABASE BANNER ================= */}
       <section className="px-4 sm:px-6 pb-16 max-w-5xl mx-auto w-full">
-        <div className="rounded-2xl border border-brand-teal/30 bg-gradient-to-r from-exam-surface via-exam-card to-exam-surface p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-6">
+        <div className="rounded-3xl card-elevated p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-6">
           <div className="space-y-1 text-center sm:text-left">
             <h3 className="text-lg sm:text-xl font-bold text-white">
               Ready to attempt a saved paper?
@@ -390,7 +386,7 @@ export default function HomeView() {
           <button
             type="button"
             onClick={openTests}
-            className="flex-shrink-0 px-6 py-3 rounded-xl font-bold text-sm text-brand-navy bg-brand-teal hover:bg-brand-teal-light shadow-glow-teal transition-all hover:scale-105"
+            className="flex-shrink-0 px-6 py-3 rounded-xl font-extrabold text-sm text-[#181F29] bg-gradient-purple shadow-glow-purple transition-all hover:scale-105"
           >
             Open Tests Library →
           </button>

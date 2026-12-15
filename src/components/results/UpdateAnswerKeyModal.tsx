@@ -193,7 +193,7 @@ export default function UpdateAnswerKeyModal({
               />
               <label
                 htmlFor="recalc-key-pdf"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-purple hover:bg-brand-purple-dark text-white text-xs font-bold cursor-pointer transition-colors"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#6C63FF] hover:bg-[#5A52D5] text-white text-xs font-bold cursor-pointer transition-colors"
               >
                 📄 Choose Answer Key / Solutions PDF
               </label>
@@ -226,7 +226,7 @@ export default function UpdateAnswerKeyModal({
           </div>
 
           {status && (
-            <div className="px-4 py-2.5 rounded-xl bg-brand-teal/10 border border-brand-teal/35 text-xs text-brand-teal font-medium">
+            <div className="px-4 py-2.5 rounded-xl bg-[#2EC4B6]/10 border border-[#2EC4B6]/35 text-xs text-[#2EC4B6] font-medium">
               {status}
             </div>
           )}
@@ -257,7 +257,7 @@ export default function UpdateAnswerKeyModal({
                       );
                     }}
                     placeholder="A/3/60"
-                    className="w-full min-w-0 bg-zinc-900 border border-zinc-800 rounded px-1.5 py-1 text-xs font-mono text-white uppercase focus:outline-none focus:border-brand-purple"
+                    className="w-full min-w-0 bg-zinc-900 border border-zinc-800 rounded px-1.5 py-1 text-xs font-mono text-white uppercase focus:outline-none focus:border-[#6C63FF]"
                   />
                   <label
                     className="text-[10px] text-zinc-400 flex items-center gap-0.5 cursor-pointer flex-shrink-0"

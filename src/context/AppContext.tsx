@@ -52,6 +52,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultModel: 'gemini-3.8-flash',
   fallbackModel: '',
   candidateName: 'Candidate',
+  cbtInterface: 'DEFAULT',
 };
 
 const initialState: AppState = {

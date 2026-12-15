@@ -190,7 +190,7 @@ export default function ChapterReportsView({
             type="button"
             disabled={aiTagging}
             onClick={handleAutoTagAi}
-            className="px-3.5 py-2 rounded-xl bg-brand-purple/20 hover:bg-brand-purple/35 border border-brand-purple/40 text-brand-purple-light text-xs font-bold transition-colors disabled:opacity-50"
+            className="px-3.5 py-2 rounded-xl bg-[#6C63FF]/20 hover:bg-[#6C63FF]/35 border border-[#6C63FF]/40 text-[#8B84FF] text-xs font-bold transition-colors disabled:opacity-50"
           >
             {aiTagging ? '⏳ Tagging Chapters…' : '✨ Auto-Tag Chapters (AI)'}
           </button>
@@ -266,7 +266,7 @@ export default function ChapterReportsView({
                     setEditingMap((prev) => ({ ...prev, [qr.qNum]: e.target.value }))
                   }
                   placeholder="Chapter name…"
-                  className="flex-1 bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-brand-purple"
+                  className="flex-1 bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-[#6C63FF]"
                 />
               </div>
             ))}

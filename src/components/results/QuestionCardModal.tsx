@@ -241,7 +241,7 @@ export default function QuestionCardModal({
             {/* Brand + Title + Pills Header */}
             <div className="flex items-center justify-between gap-3 flex-wrap pb-3 border-b border-zinc-800/80">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="w-6 h-6 rounded-md bg-gradient-brand flex items-center justify-center text-[10px] font-black text-white flex-shrink-0">
+                <div className="w-6 h-6 rounded-md bg-gradient-to-br from-[#6C63FF] to-[#2EC4B6] flex items-center justify-center text-[10px] font-black text-white flex-shrink-0">
                   MF
                 </div>
                 <span className="text-sm font-extrabold text-white">MockForge</span>

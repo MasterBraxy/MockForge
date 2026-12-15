@@ -79,11 +79,15 @@ export default function UploadSection() {
       className="scroll-mt-24 py-16 px-4 sm:px-6 max-w-5xl mx-auto w-full"
     >
       {/* Section Container */}
-      <div className="relative rounded-3xl border border-exam-border bg-exam-surface/80 p-6 sm:p-10 shadow-card overflow-hidden">
-        {/* Subtle decorative corner glow */}
+      <div className="relative rounded-3xl card-elevated p-6 sm:p-10 overflow-hidden">
+        {/* Sweeping architectural champagne-slate radial glow */}
         <div
-          className="pointer-events-none absolute -top-24 -right-24 w-64 h-64 rounded-full opacity-20 blur-3xl"
-          style={{ background: 'radial-gradient(circle, #6C63FF, transparent 70%)' }}
+          className="pointer-events-none -top-24 -right-24 absolute w-80 h-80 rounded-full opacity-25 blur-3xl"
+          style={{ background: 'radial-gradient(circle, #E5C4A6 0%, #B58863 45%, transparent 72%)' }}
+        />
+        <div
+          className="pointer-events-none -bottom-24 -left-24 absolute w-72 h-72 rounded-full opacity-25 blur-3xl"
+          style={{ background: 'radial-gradient(circle, #3D4D55 0%, transparent 70%)' }}
         />
 
         <div className="relative z-10 max-w-2xl mx-auto space-y-6">
@@ -101,7 +105,7 @@ export default function UploadSection() {
           </div>
 
           {/* Step 1: Paper Format Selector */}
-          <div className="bg-exam-card/70 border border-exam-border rounded-2xl p-4 space-y-2.5">
+          <div className="card-inset rounded-2xl p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs font-bold uppercase tracking-wider text-exam-muted">
                 Paper Pattern & Question Count
@@ -136,7 +140,7 @@ export default function UploadSection() {
             className={`w-full border-2 border-dashed rounded-2xl p-8 sm:p-10 text-center cursor-pointer transition-all duration-200 ${
               isDragging
                 ? 'border-brand-purple bg-brand-purple/10 shadow-brand-purple scale-[1.01]'
-                : 'border-exam-border bg-exam-card/60 hover:border-brand-purple/60 hover:bg-exam-card shadow-inner'
+                : 'border-white/15 card-inset hover:border-brand-purple/60'
             }`}
             onDragOver={(e) => {
               e.preventDefault();
