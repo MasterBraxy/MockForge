@@ -1719,11 +1719,13 @@ export default function ExamView() {
         </div>
       )}
 
-      {/* Full Question Paper Modal */}
+      {/* Full Question Paper Modal (Original Uploaded PDF + Sliced Questions) */}
       {showQuestionPaperModal && (
         <FullQuestionPaperModal
           paperId={paper.id}
           paperTitle={paper.title}
+          activeQNum={session.activeQNum}
+          modernDark={cbtInterface === 'DEFAULT'}
           onJumpToQuestion={(qNum) => {
             navigateToQuestion(qNum);
             setShowQuestionPaperModal(false);
@@ -1894,97 +1896,404 @@ export default function ExamView() {
   );
 }
 
-// ---- Scrollable Full Question Paper Modal ----
+// ---- Scrollable Full Question Paper Modal (Original PDF + Sliced View) ----
 function FullQuestionPaperModal({
   paperId,
   paperTitle,
+  activeQNum,
+  modernDark = false,
   onJumpToQuestion,
   onClose,
 }: {
   paperId: string;
   paperTitle: string;
+  activeQNum?: number;
+  modernDark?: boolean;
   onJumpToQuestion: (qNum: number) => void;
   onClose: () => void;
 }) {
-  const [items, setItems] = useState<Array<{ qNum: number; url: string }>>([]);
+  const [viewMode, setViewMode] = useState<'ORIGINAL_PDF' | 'SLICED'>('ORIGINAL_PDF');
+  const [items, setItems] = useState<Array<{ qNum: number; url: string; sourcePages: number[] }>>([]);
   const [loading, setLoading] = useState(true);
+  const [pdfFileName, setPdfFileName] = useState<string>('');
+  const [numPages, setNumPages] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pdfZoom, setPdfZoom] = useState(1.0);
+  const [renderingPage, setRenderingPage] = useState(false);
+
+  const pdfRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderTaskRef = useRef<{ cancel: () => void } | null>(null);
 
   useEffect(() => {
     let active = true;
     const urls: string[] = [];
-    getAllQuestionImages(paperId)
-      .then((records) => {
+
+    Promise.all([getPaperPdf(paperId), getAllQuestionImages(paperId)])
+      .then(async ([pdfRec, records]) => {
         if (!active) return;
+
         const mapped = records.map((r) => {
           const url = URL.createObjectURL(r.blob);
           urls.push(url);
-          return { qNum: r.qNum, url };
+          return {
+            qNum: r.qNum,
+            url,
+            sourcePages: r.sourcePages || [0],
+          };
         });
         setItems(mapped);
+
+        if (pdfRec?.blob) {
+          setPdfFileName(pdfRec.fileName || 'Original Question Paper.pdf');
+          const doc = await pdfjsLib.getDocument({
+            data: await pdfRec.blob.arrayBuffer(),
+          }).promise;
+          if (!active) return;
+          pdfRef.current = doc;
+          setNumPages(doc.numPages);
+
+          // Automatically jump directly to the PDF page containing the currently open question
+          const activeSlice = mapped.find((m) => m.qNum === activeQNum);
+          const initialPage =
+            activeSlice && activeSlice.sourcePages.length > 0
+              ? Math.min(doc.numPages, Math.max(1, activeSlice.sourcePages[0] + 1))
+              : 1;
+          setCurrentPage(initialPage);
+          setViewMode('ORIGINAL_PDF');
+        } else {
+          setViewMode('SLICED');
+        }
+
         setLoading(false);
       })
       .catch(() => {
         if (active) setLoading(false);
       });
+
     return () => {
       active = false;
+      renderTaskRef.current?.cancel();
       urls.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [paperId]);
+  }, [paperId, activeQNum]);
+
+  useEffect(() => {
+    if (viewMode !== 'ORIGINAL_PDF' || !pdfRef.current || loading || numPages === 0) {
+      return;
+    }
+    let active = true;
+    renderTaskRef.current?.cancel();
+    setRenderingPage(true);
+
+    pdfRef.current
+      .getPage(currentPage)
+      .then(async (page) => {
+        if (!active || !canvasRef.current) return;
+        const viewport = page.getViewport({ scale: 1.75 * pdfZoom });
+        const canvas = canvasRef.current;
+        canvas.width = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        const ctx = canvas.getContext('2d')!;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const task = page.render({ canvasContext: ctx, viewport });
+        renderTaskRef.current = task;
+        try {
+          await task.promise;
+        } catch (err) {
+          // Ignore cancellation errors when rapidly changing pages/zoom
+          if ((err as { name?: string })?.name !== 'RenderingCancelledException') {
+            console.error(err);
+          }
+        } finally {
+          if (active) setRenderingPage(false);
+        }
+      })
+      .catch(() => {
+        if (active) setRenderingPage(false);
+      });
+
+    return () => {
+      active = false;
+      renderTaskRef.current?.cancel();
+    };
+  }, [viewMode, currentPage, pdfZoom, loading, numPages]);
+
+  const hasOriginalPdf = numPages > 0;
+  const currentQSourcePage =
+    items.find((i) => i.qNum === activeQNum)?.sourcePages?.[0];
 
   return (
-    <div className="modal-overlay p-4" onClick={onClose}>
+    <div className="modal-overlay p-3 sm:p-4" onClick={onClose}>
       <div
-        className="bg-white text-slate-800 rounded-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-300"
+        className={`rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl border ${
+          modernDark
+            ? 'bg-[#19202B] text-[#EDF1F5] border-[#3E4E62]'
+            : 'bg-white text-slate-800 border-slate-300'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="bg-[#2D70B6] text-white px-5 py-3 flex items-center justify-between flex-shrink-0">
-          <span className="font-bold text-sm sm:text-base truncate">
-            Question Paper — {paperTitle}
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-white/80 hover:text-white text-xl leading-none px-1.5"
-          >
-            ✕
-          </button>
+        {/* Top Modal Header with Original PDF <-> Sliced View Switcher */}
+        <div
+          className={`px-4 sm:px-5 py-3 flex items-center justify-between gap-3 flex-wrap flex-shrink-0 border-b ${
+            modernDark
+              ? 'bg-[#222B38] text-[#EDF1F5] border-[#3E4E62]'
+              : 'bg-[#2D70B6] text-white border-transparent'
+          }`}
+        >
+          <div className="min-w-0">
+            <div className="font-bold text-sm sm:text-base truncate">
+              Question Paper — {paperTitle}
+            </div>
+            {viewMode === 'ORIGINAL_PDF' && pdfFileName && (
+              <div
+                className={`text-[11px] truncate ${
+                  modernDark ? 'text-[#9AA8AA]' : 'text-white/80'
+                }`}
+              >
+                Original Uploaded PDF: {pdfFileName}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+            {/* Switch between Real Original PDF & Sliced Questions */}
+            <div
+              className={`inline-flex items-center rounded-lg p-0.5 text-xs font-bold border ${
+                modernDark
+                  ? 'bg-[#181E28] border-[#3E4E62]'
+                  : 'bg-black/20 border-white/20'
+              }`}
+            >
+              <button
+                type="button"
+                disabled={!hasOriginalPdf}
+                onClick={() => setViewMode('ORIGINAL_PDF')}
+                className={`px-3 py-1 rounded-md transition-colors disabled:opacity-40 ${
+                  viewMode === 'ORIGINAL_PDF'
+                    ? modernDark
+                      ? 'bg-gradient-purple text-[#181E28]'
+                      : 'bg-white text-[#2D70B6]'
+                    : modernDark
+                    ? 'text-[#9AA8AA] hover:text-[#EDF1F5]'
+                    : 'text-white/85 hover:text-white'
+                }`}
+                title={
+                  hasOriginalPdf
+                    ? 'View original uploaded PDF directly'
+                    : 'Original PDF file was not stored for this paper'
+                }
+              >
+                📄 Original PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('SLICED')}
+                className={`px-3 py-1 rounded-md transition-colors ${
+                  viewMode === 'SLICED'
+                    ? modernDark
+                      ? 'bg-gradient-purple text-[#181E28]'
+                      : 'bg-white text-[#2D70B6]'
+                    : modernDark
+                    ? 'text-[#9AA8AA] hover:text-[#EDF1F5]'
+                    : 'text-white/85 hover:text-white'
+                }`}
+              >
+                ✂ Sliced ({items.length})
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="opacity-80 hover:opacity-100 text-xl leading-none px-1.5"
+              aria-label="Close question paper"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 bg-slate-100">
+        {/* Controls Bar for Original PDF */}
+        {!loading && viewMode === 'ORIGINAL_PDF' && hasOriginalPdf && (
+          <div
+            className={`px-4 sm:px-5 py-2.5 border-b flex items-center justify-between gap-3 flex-wrap text-xs flex-shrink-0 ${
+              modernDark
+                ? 'bg-[#1D2430] border-[#3E4E62] text-[#EDF1F5]'
+                : 'bg-slate-50 border-slate-200 text-slate-700'
+            }`}
+          >
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={currentPage <= 1}
+                className={`px-3 py-1 rounded-lg border font-semibold disabled:opacity-40 ${
+                  modernDark
+                    ? 'bg-[#252E3D] border-[#3E4E62] hover:border-[#D2AA85]'
+                    : 'bg-white border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                ← Prev Page
+              </button>
+
+              <div className="flex items-center gap-1.5 font-mono">
+                <span>Page</span>
+                <select
+                  value={currentPage}
+                  onChange={(e) => setCurrentPage(parseInt(e.target.value, 10) || 1)}
+                  className={`rounded-lg border px-2 py-1 text-xs font-bold focus:outline-none ${
+                    modernDark
+                      ? 'bg-[#252E3D] border-[#3E4E62] text-[#E8CCB0]'
+                      : 'bg-white border-slate-300 text-slate-800'
+                  }`}
+                >
+                  {Array.from({ length: numPages }, (_, i) => i + 1).map((pg) => (
+                    <option key={pg} value={pg}>
+                      {pg}
+                    </option>
+                  ))}
+                </select>
+                <span>of {numPages}</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.min(numPages, p + 1))}
+                disabled={currentPage >= numPages}
+                className={`px-3 py-1 rounded-lg border font-semibold disabled:opacity-40 ${
+                  modernDark
+                    ? 'bg-[#252E3D] border-[#3E4E62] hover:border-[#D2AA85]'
+                    : 'bg-white border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                Next Page →
+              </button>
+
+              {activeQNum && currentQSourcePage !== undefined && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCurrentPage(
+                      Math.min(numPages, Math.max(1, currentQSourcePage + 1))
+                    )
+                  }
+                  className={`px-2.5 py-1 rounded-lg border font-semibold ${
+                    modernDark
+                      ? 'bg-[#D2AA85]/18 border-[#D2AA85]/50 text-[#E8CCB0]'
+                      : 'bg-blue-50 border-blue-200 text-[#2D70B6]'
+                  }`}
+                >
+                  Jump to Q{activeQNum} (p.{currentQSourcePage + 1})
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPdfZoom((z) => Math.max(0.65, +(z - 0.15).toFixed(2)))}
+                className={`px-2.5 py-1 rounded-lg border font-bold ${
+                  modernDark
+                    ? 'bg-[#252E3D] border-[#3E4E62]'
+                    : 'bg-white border-slate-300'
+                }`}
+                title="Zoom out"
+              >
+                −
+              </button>
+              <span className="font-mono text-[11px] w-11 text-center">
+                {Math.round(pdfZoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setPdfZoom((z) => Math.min(2.0, +(z + 0.15).toFixed(2)))}
+                className={`px-2.5 py-1 rounded-lg border font-bold ${
+                  modernDark
+                    ? 'bg-[#252E3D] border-[#3E4E62]'
+                    : 'bg-white border-slate-300'
+                }`}
+                title="Zoom in"
+              >
+                +
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Body Content */}
+        <div
+          className={`flex-1 overflow-auto p-4 sm:p-6 ${
+            modernDark ? 'bg-[#121922]' : 'bg-slate-100'
+          }`}
+        >
           {loading ? (
-            <div className="py-16 text-center text-slate-500 text-sm">
+            <div className="py-16 text-center opacity-70 text-sm">
               Loading full question paper…
             </div>
+          ) : viewMode === 'ORIGINAL_PDF' && hasOriginalPdf ? (
+            <div className="flex flex-col items-center gap-3">
+              {renderingPage && (
+                <div className="text-xs font-mono opacity-70">
+                  Rendering page {currentPage}…
+                </div>
+              )}
+              <canvas
+                ref={canvasRef}
+                className="max-w-full h-auto rounded-lg shadow-xl border border-black/20 bg-white"
+              />
+            </div>
           ) : items.length === 0 ? (
-            <div className="py-16 text-center text-slate-500 text-sm">
-              No sliced question images stored for this paper.
+            <div className="py-16 text-center opacity-70 text-sm">
+              No sliced question images or source PDF stored for this paper.
             </div>
           ) : (
-            items.map((item) => (
-              <div
-                key={item.qNum}
-                className="bg-white rounded-lg border border-slate-200 p-4 shadow-sm space-y-2"
-              >
-                <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                  <span className="font-bold text-sm text-[#2D70B6]">
-                    Question {item.qNum}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onJumpToQuestion(item.qNum)}
-                    className="px-3 py-1 rounded bg-[#2D70B6] hover:bg-[#1E5B9A] text-white text-xs font-semibold"
+            <div className="space-y-5 max-w-3xl mx-auto">
+              {items.map((item) => (
+                <div
+                  key={item.qNum}
+                  className={`rounded-xl border p-4 shadow-sm space-y-2 ${
+                    modernDark
+                      ? 'bg-[#222B38] border-[#3E4E62]'
+                      : 'bg-white border-slate-200'
+                  }`}
+                >
+                  <div
+                    className={`flex items-center justify-between pb-2 border-b ${
+                      modernDark ? 'border-white/10' : 'border-slate-100'
+                    }`}
                   >
-                    Jump to Q{item.qNum} →
-                  </button>
+                    <span
+                      className={`font-bold text-sm ${
+                        modernDark ? 'text-[#E8CCB0]' : 'text-[#2D70B6]'
+                      }`}
+                    >
+                      Question {item.qNum}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onJumpToQuestion(item.qNum)}
+                      className={`px-3 py-1 rounded text-xs font-bold ${
+                        modernDark
+                          ? 'bg-gradient-purple text-[#181E28]'
+                          : 'bg-[#2D70B6] hover:bg-[#1E5B9A] text-white'
+                      }`}
+                    >
+                      Jump to Q{item.qNum} →
+                    </button>
+                  </div>
+                  <div className="bg-white rounded-lg p-2">
+                    <img
+                      src={item.url}
+                      alt={`Q${item.qNum}`}
+                      className="w-full max-w-2xl h-auto block"
+                    />
+                  </div>
                 </div>
-                <img
-                  src={item.url}
-                  alt={`Q${item.qNum}`}
-                  className="w-full max-w-2xl h-auto block"
-                />
-              </div>
-            ))
+              ))}
+            </div>
           )}
         </div>
       </div>

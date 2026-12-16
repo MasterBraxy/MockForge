@@ -567,6 +567,14 @@ export default function ModernDarkExamLayout({
                   ⛶ Expand
                 </button>
               )}
+              <button
+                type="button"
+                onClick={onOpenQuestionPaper}
+                className="px-2.5 py-0.5 rounded-md bg-[#252E3D] hover:bg-[#323F52] border border-[#3E4E62] text-[11px] font-medium text-[#E8CCB0] hover:border-[#D2AA85]/70 transition-colors"
+                title="View original uploaded Question Paper PDF or all questions"
+              >
+                📄 Paper
+              </button>
             </div>
 
             {/* Live Per-Question Timer Pill */}
