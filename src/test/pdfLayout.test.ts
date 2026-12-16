@@ -574,4 +574,116 @@ describe('preferredGutterX locking, mid-page Subject zone breaks, preset overrid
     expect(normalizeModel('gemini-2.5-flash-lite')).toBe('gemini-2.5-flash-lite');
     expect(normalizeModel('models/gemini-3.8-flash')).toBe('gemini-3.8-flash');
   });
+
+  it('auto-detects & preserves JEE Adv Paper 1 (48Q: 4+4+4+4) and Paper 2 (54Q: 4+5+5+4) marking patterns', () => {
+    const paper1FrontMatter = [
+      `
+      SECTION-1 (Maximum Marks: 12)
+      This section contains FOUR (04) questions.
+      Each question has FOUR options (A), (B), (C) and (D). ONLY ONE of these four options is the correct answer.
+      Full Marks : +3 If ONLY the correct option is chosen;
+      Zero Marks : 0 If none of the options is chosen;
+      Negative Marks : -1 In all other cases.
+
+      SECTION-2 (Maximum Marks: 16)
+      This section contains FOUR (04) questions.
+      Each question has FOUR options (A), (B), (C) and (D). ONE OR MORE THAN ONE of these four option(s) is(are) correct answer(s).
+      Full Marks : +4 ONLY if (all) the correct option(s) is(are) chosen;
+      Partial Marks : +3 / +2 / +1
+      Zero Marks : 0 If none of the options is chosen;
+      Negative Marks : -1 In all other cases.
+
+      SECTION-3 (Maximum Marks: 16)
+      This section contains FOUR (04) questions.
+      The answer to each question is a NUMERICAL TYPE QUESTIONS.
+      Full Marks : +4 If ONLY the correct integer is entered;
+      Zero Marks : 0 In all other cases.
+
+      SECTION-4 (Maximum Marks: 16)
+      This section contains FOUR (04) Matching List/Column Sets.
+      Each set has ONE Multiple Choice Question.
+      FOUR options are given in each Multiple Choice Question based on List-I and List-II and ONLY ONE of these four options satisfies.
+      Full Marks : +4 ONLY if the option corresponding to the correct combination is chosen;
+      Zero Marks : 0 If none of the options is chosen
+      Negative Marks : -1 In all other cases.
+      `,
+    ];
+
+    const p1 = parseLocalPaperInstructions(paper1FrontMatter, 48, 'adv-p1-new', 'JEE_Adv_Paper1.pdf', 'auto');
+    expect(p1.examType).toBe('JEE_ADVANCED');
+    expect(p1.totalQuestions).toBe(48);
+    expect(p1.totalMarks).toBe(180);
+    expect(p1.subjects[0].sections).toHaveLength(4);
+    expect(p1.subjects[0].sections.map((s) => ({
+      type: s.questionType,
+      count: s.questionRange.end - s.questionRange.start + 1,
+      full: s.fullMarks,
+      neg: s.negativeMarks,
+      partial: s.partialMarkingMode,
+    }))).toEqual([
+      { type: 'SINGLE_CORRECT', count: 4, full: 3, neg: -1, partial: 'NONE' },
+      { type: 'MULTI_CORRECT', count: 4, full: 4, neg: -1, partial: 'JEE_ADV_PARTIAL' },
+      { type: 'NUMERICAL', count: 4, full: 4, neg: 0, partial: 'NONE' },
+      { type: 'MATCHING_LIST', count: 4, full: 4, neg: -1, partial: 'NONE' },
+    ]);
+
+    const paper2FrontMatter = [
+      `
+      SECTION-1 (Maximum Marks: 12)
+      This section contains FOUR (04) questions.
+      ONLY ONE of these four options is the correct answer.
+      Full Marks : +3 If ONLY the correct option is chosen;
+      Zero Marks : 0 If none of the options is chosen;
+      Negative Marks : -1 In all other cases.
+
+      SECTION-2 (Maximum Marks: 20)
+      This section contains FIVE (05) questions.
+      ONE OR MORE THAN ONE of these four option(s) is(are) correct answer(s).
+      Full Marks : +4 ONLY if (all) the correct option(s) is(are) chosen;
+      Partial Marks : +3 / +2 / +1
+      Zero Marks : 0 If none of the options is chosen;
+      Negative Marks : -1 In all other cases.
+
+      SECTION-3 (Maximum Marks: 20)
+      This section contains FIVE (05) questions.
+      The answer to each question is a NUMERICAL TYPE QUESTIONS.
+      Full Marks : +4 If ONLY the correct integer is entered;
+      Zero Marks : 0 In all other cases.
+
+      SECTION-4 (Maximum Marks: 8)
+      This section contains TWO (02) paragraphs.
+      Based on each paragraph, there are TWO (02) questions.
+      The answer to each question is a NUMERICAL VALUE.
+      Full Marks : +2 If ONLY the correct numerical value is entered in the designated place;
+      Zero Marks : 0 In all other cases.
+      `,
+    ];
+
+    const p2 = parseLocalPaperInstructions(paper2FrontMatter, 54, 'adv-p2-new', 'JEE_Adv_Paper2.pdf', 'auto');
+    expect(p2.examType).toBe('JEE_ADVANCED');
+    expect(p2.totalQuestions).toBe(54);
+    expect(p2.totalMarks).toBe(180);
+    expect(p2.subjects[0].sections).toHaveLength(4);
+    expect(p2.subjects[0].sections.map((s) => ({
+      type: s.questionType,
+      count: s.questionRange.end - s.questionRange.start + 1,
+      full: s.fullMarks,
+      neg: s.negativeMarks,
+      partial: s.partialMarkingMode,
+    }))).toEqual([
+      { type: 'SINGLE_CORRECT', count: 4, full: 3, neg: -1, partial: 'NONE' },
+      { type: 'MULTI_CORRECT', count: 5, full: 4, neg: -1, partial: 'JEE_ADV_PARTIAL' },
+      { type: 'NUMERICAL', count: 5, full: 4, neg: 0, partial: 'NONE' },
+      { type: 'NUMERICAL', count: 4, full: 2, neg: 0, partial: 'NONE' },
+    ]);
+
+    // Also verify forced upload presets resolve cleanly
+    const p1Forced = parseLocalPaperInstructions([''], 46, 'p1-forced', 'scan.pdf', 'jee-adv-p1-48-4444');
+    expect(p1Forced.totalQuestions).toBe(48);
+    expect(p1Forced.totalMarks).toBe(180);
+
+    const p2Forced = parseLocalPaperInstructions([''], 52, 'p2-forced', 'scan.pdf', 'jee-adv-p2-54-4554');
+    expect(p2Forced.totalQuestions).toBe(54);
+    expect(p2Forced.totalMarks).toBe(180);
+  });
 });

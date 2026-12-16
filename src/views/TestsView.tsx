@@ -179,7 +179,14 @@ export default function TestsView() {
       if (targetPaper.examType === 'JEE_MAIN') {
         inferredPreset = targetPaper.totalQuestions >= 85 ? 'jee-main-90' : targetPaper.totalQuestions >= 70 ? 'jee-main-75' : 'auto';
       } else if (targetPaper.examType === 'JEE_ADVANCED') {
-        inferredPreset = targetPaper.totalQuestions === 54 ? 'pw-adv-54' : targetPaper.totalQuestions === 48 ? 'pw-adv-paper2-48' : 'auto';
+        const secCount = targetPaper.subjects[0]?.sections.length ?? 3;
+        if (targetPaper.totalQuestions === 54) {
+          inferredPreset = secCount === 4 ? 'jee-adv-p2-54-4554' : 'pw-adv-54';
+        } else if (targetPaper.totalQuestions === 48) {
+          inferredPreset = secCount === 4 ? 'jee-adv-p1-48-4444' : 'pw-adv-paper2-48';
+        } else {
+          inferredPreset = 'auto';
+        }
       }
     }
     await processUploadedFiles(

@@ -9,6 +9,8 @@ export type UploadPaperPresetId =
   | 'auto'
   | 'jee-main-75'
   | 'jee-main-90'
+  | 'jee-adv-p1-48-4444'
+  | 'jee-adv-p2-54-4554'
   | 'pw-adv-48'
   | 'pw-adv-paper2-48'
   | 'pw-adv-54';
@@ -48,9 +50,11 @@ export const UPLOAD_PAPER_PRESET_CHOICES: UploadPaperPresetChoice[] = [
   { id: 'auto', label: 'Auto-Detect', shortDesc: 'Reads PDF layout & front page automatically' },
   { id: 'jee-main-75', label: 'JEE Main (75 Qs)', shortDesc: '25/subj · 20 SCQ (+4/-1) + 5 Num (+4/-1) · 300M' },
   { id: 'jee-main-90', label: 'JEE Main (90 Qs)', shortDesc: '30/subj · 20 SCQ (+4/-1) + 5/10 Num (+4/-1) · 300M' },
-  { id: 'pw-adv-48', label: 'JEE Adv Paper 1 (48 Qs)', shortDesc: '16/subj · 4 SCQ + 3 MCQ + 6 Num + 3 Match · 180M' },
-  { id: 'pw-adv-paper2-48', label: 'JEE Adv Paper 2 (48 Qs)', shortDesc: '16/subj · 4 SCQ + 4 MCQ + 8 Num · 180M' },
-  { id: 'pw-adv-54', label: 'JEE Adv (54 Qs)', shortDesc: '18/subj · 6 SCQ + 6 MCQ + 6 Num · 180M' },
+  { id: 'jee-adv-p1-48-4444', label: 'Adv Paper 1 (48Q · 4+4+4+4)', shortDesc: '16/subj · 4 SCQ (+3/-1) + 4 MCQ (+4/-1) + 4 Num (+4) + 4 Match (+4/-1) · 180M' },
+  { id: 'jee-adv-p2-54-4554', label: 'Adv Paper 2 (54Q · 4+5+5+4)', shortDesc: '18/subj · 4 SCQ (+3/-1) + 5 MCQ (+4/-1) + 5 Num (+4) + 4 Para Num (+2) · 180M' },
+  { id: 'pw-adv-48', label: 'Adv Paper 1 (48Q · 4+3+6+3)', shortDesc: '16/subj · 4 SCQ + 3 MCQ + 6 Num + 3 Match · 180M' },
+  { id: 'pw-adv-paper2-48', label: 'Adv Paper 2 (48Q · 4+4+8)', shortDesc: '16/subj · 4 SCQ + 4 MCQ + 8 Num · 180M' },
+  { id: 'pw-adv-54', label: 'JEE Adv (54Q · 6+6+6)', shortDesc: '18/subj · 6 SCQ + 6 MCQ + 6 Num · 180M' },
 ];
 
 export interface MarkingSchemePreset {
@@ -66,6 +70,36 @@ export interface MarkingSchemePreset {
 
 // ---- Standard Coaching Presets ----
 export const MARKING_PRESETS: MarkingSchemePreset[] = [
+  {
+    id: 'jee-adv-p1-48-4444',
+    name: 'JEE Adv Paper 1 (48Q: 4+4+4+4, 180M)',
+    description: '16 Qs per subject: 4 Single (+3/-1), 4 Multi (+4/-1 partial), 4 Numerical (+4/0), 4 Matching (+4/-1)',
+    totalQuestions: 48,
+    totalMarks: 180,
+    examType: 'JEE_ADVANCED',
+    durationMinutes: 180,
+    subjects: createJeeAdvSubjectTemplate(48, [
+      { name: 'Section 1', type: 'SINGLE_CORRECT', count: 4, full: 3, neg: -1, partial: 'NONE' },
+      { name: 'Section 2', type: 'MULTI_CORRECT', count: 4, full: 4, neg: -1, partial: 'JEE_ADV_PARTIAL' },
+      { name: 'Section 3', type: 'NUMERICAL', count: 4, full: 4, neg: 0, partial: 'NONE' },
+      { name: 'Section 4', type: 'MATCHING_LIST', count: 4, full: 4, neg: -1, partial: 'NONE' },
+    ]),
+  },
+  {
+    id: 'jee-adv-p2-54-4554',
+    name: 'JEE Adv Paper 2 (54Q: 4+5+5+4, 180M)',
+    description: '18 Qs per subject: 4 Single (+3/-1), 5 Multi (+4/-1 partial), 5 Numerical (+4/0), 4 Paragraph Num (+2/0)',
+    totalQuestions: 54,
+    totalMarks: 180,
+    examType: 'JEE_ADVANCED',
+    durationMinutes: 180,
+    subjects: createJeeAdvSubjectTemplate(54, [
+      { name: 'Section 1', type: 'SINGLE_CORRECT', count: 4, full: 3, neg: -1, partial: 'NONE' },
+      { name: 'Section 2', type: 'MULTI_CORRECT', count: 5, full: 4, neg: -1, partial: 'JEE_ADV_PARTIAL' },
+      { name: 'Section 3', type: 'NUMERICAL', count: 5, full: 4, neg: 0, partial: 'NONE' },
+      { name: 'Section 4', type: 'NUMERICAL', count: 4, full: 2, neg: 0, partial: 'NONE' },
+    ]),
+  },
   {
     id: 'pw-adv-paper2-48',
     name: 'PW / AITS JEE Adv Paper 2 (48Q: 4+4+8, 180M)',
@@ -111,8 +145,8 @@ export const MARKING_PRESETS: MarkingSchemePreset[] = [
     ]),
   },
   {
-    id: 'jee-adv-54',
-    name: 'Official NTA JEE Adv (54Q, 180M)',
+    id: 'pw-adv-54',
+    name: 'Official NTA JEE Adv (54Q: 6+6+6, 180M)',
     description: '18 Qs per subject: 6 Single (+3/-1), 6 Multi (+4/-2 partial), 6 Numerical (+4/0)',
     totalQuestions: 54,
     totalMarks: 180,
@@ -326,10 +360,20 @@ export function parseLocalPaperInstructions(
       } else if (totalQuestionsDetected >= 65) {
         matchedPreset = MARKING_PRESETS.find((p) => p.id === 'jee-main-75');
       }
+    } else if (totalQuestionsDetected === 54) {
+      if (/SECTION\s*[-–:]?\s*4|paragraph/i.test(fullText)) {
+        matchedPreset = MARKING_PRESETS.find((p) => p.id === 'jee-adv-p2-54-4554') ?? matchedPreset;
+      } else {
+        matchedPreset = MARKING_PRESETS.find((p) => p.id === 'pw-adv-54') ?? matchedPreset;
+      }
     } else if (totalQuestionsDetected === 48 && !/SECTION\s*[-–:]?\s*4|MATCHING|LIST\s*[-–]?\s*I/i.test(fullText)) {
       matchedPreset = MARKING_PRESETS.find((p) => p.id === 'pw-adv-paper2-48') ?? matchedPreset;
     } else if (totalQuestionsDetected === 48) {
-      matchedPreset = MARKING_PRESETS.find((p) => p.id === 'pw-adv-48') ?? matchedPreset;
+      if (/FOUR\s*\(?0?4\)?\s*Matching|Maximum\s*Marks\s*[:=-]?\s*16\b/i.test(fullText)) {
+        matchedPreset = MARKING_PRESETS.find((p) => p.id === 'jee-adv-p1-48-4444') ?? matchedPreset;
+      } else {
+        matchedPreset = MARKING_PRESETS.find((p) => p.id === 'pw-adv-48') ?? matchedPreset;
+      }
     }
     if (!matchedPreset) {
       if (examType === 'JEE_MAIN' || totalQuestionsDetected === 75) {
@@ -456,7 +500,7 @@ function parseSectionBlocksFromText(fullText: string): Array<{
 
     const startIdx = matches[i].index ?? 0;
     const endIdx = i + 1 < matches.length ? (matches[i + 1].index ?? fullText.length) : fullText.length;
-    const block = fullText.slice(startIdx, Math.min(endIdx, startIdx + 1200));
+    const block = fullText.slice(startIdx, Math.min(endIdx, startIdx + 1600));
 
     // Question type
     let type: QuestionType = 'SINGLE_CORRECT';
@@ -468,20 +512,47 @@ function parseSectionBlocksFromText(fullText: string): Array<{
       type = 'NUMERICAL';
     }
 
-    // Question count
-    let count = 0;
+    // Parse section maximum marks if stated e.g. "SECTION-4 (Maximum Marks: 8)"
+    const maxSecMatch = block.match(/Maximum\s*Marks\s*[:=-]?\s*(\d+)/i);
+    const maxSecMarks = maxSecMatch ? parseInt(maxSecMatch[1], 10) : 0;
+
+    // Question count (handle explicit questions, "Matching List/Column Sets", and "N paragraphs x M questions")
     const countWordMap: Record<string, number> = {
-      THREE: 3, FOUR: 4, FIVE: 5, SIX: 6, SEVEN: 7, EIGHT: 8, TEN: 10, TWENTY: 20,
+      ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5, SIX: 6, SEVEN: 7, EIGHT: 8, NINE: 9, TEN: 10, TWENTY: 20,
     };
-    const wordMatch = block.match(/\b(THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|TEN|TWENTY)\s*\(?0?\d*\)?\s*(?:questions|Q)/i);
-    if (wordMatch) {
-      count = countWordMap[wordMatch[1].toUpperCase()] || 0;
-    } else {
-      const numMatch = block.match(/contains\s+(?:\w+\s+)?\(?0?(\d+)\)?\s*questions/i) || block.match(/\(?0?(\d+)\)?\s*questions/i);
-      if (numMatch) count = parseInt(numMatch[1], 10);
+    const parseCountToken = (tok: string): number => {
+      const clean = tok.trim().toUpperCase();
+      return countWordMap[clean] ?? (parseInt(clean, 10) || 0);
+    };
+
+    let count = 0;
+    const paraCountMatch = block.match(
+      /\b(ONE|TWO|THREE|FOUR|FIVE|SIX|\d+)\s*(?:\(\d+\)\s*)?paragraphs?\b/i
+    );
+    const perParaQMatch = block.match(
+      /each\s+paragraph[^.]{0,120}?\b(ONE|TWO|THREE|FOUR|FIVE|SIX|\d+)\s*(?:\(\d+\)\s*)?questions?\b/i
+    );
+
+    if (paraCountMatch && perParaQMatch) {
+      const nPara = parseCountToken(paraCountMatch[1]);
+      const qPerPara = parseCountToken(perParaQMatch[1]);
+      if (nPara > 0 && qPerPara > 0) {
+        count = nPara * qPerPara;
+      }
     }
+
     if (count <= 0) {
-      count = type === 'SINGLE_CORRECT' ? 4 : type === 'MULTI_CORRECT' ? 3 : type === 'NUMERICAL' ? 6 : 3;
+      const wordMatch = block.match(
+        /\b(ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|TWENTY)\s*(?:\(\d+\)\s*)?(?:questions?|Q\b|Matching\s*List\/?\s*Column\s*Sets?|Sets?)/i
+      );
+      if (wordMatch) {
+        count = parseCountToken(wordMatch[1]);
+      } else {
+        const numMatch =
+          block.match(/contains\s+(?:\w+\s+)?\(?0?(\d+)\)?\s*(?:questions?|Matching\s*List\/?\s*Column\s*Sets?|Sets?)/i) ||
+          block.match(/\(?0?(\d+)\)?\s*(?:questions?|Matching\s*List\/?\s*Column\s*Sets?|Sets?)/i);
+        if (numMatch) count = parseInt(numMatch[1], 10);
+      }
     }
 
     // Full marks (parsed independently per section block)
@@ -491,6 +562,23 @@ function parseSectionBlocksFromText(fullText: string): Array<{
       block.match(/\+\s*(\d+)\s*(?:If|for\s*each|mark)/i);
     if (fullMatch) {
       full = parseInt(fullMatch[1] || fullMatch[2], 10) || full;
+    }
+
+    // Sanity check / fallback against stated section Maximum Marks (e.g. Maximum Marks: 8 with Full Marks: +2 => 4 questions)
+    if (count <= 0 && maxSecMarks > 0 && full > 0 && maxSecMarks % full === 0) {
+      count = maxSecMarks / full;
+    } else if (
+      paraCountMatch &&
+      maxSecMarks > 0 &&
+      full > 0 &&
+      maxSecMarks % full === 0 &&
+      maxSecMarks / full !== count
+    ) {
+      count = maxSecMarks / full;
+    }
+
+    if (count <= 0) {
+      count = type === 'SINGLE_CORRECT' ? 4 : type === 'MULTI_CORRECT' ? 3 : type === 'NUMERICAL' ? 6 : 3;
     }
 
     // Negative marks (parsed independently per section block)
